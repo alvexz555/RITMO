@@ -281,7 +281,7 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
 <div class="auth-screen hidden" id="authScreen">
   <div class="auth-card">
     <div class="brand-mark">RITMO<span> × </span>GG FIT</div>
-    <small style="color:var(--muted);font-size:.68rem;letter-spacing:2px">YOUR LIFE. YOUR GAME.</small>
+    <small style="color:var(--muted);font-size:.68rem;letter-spacing:2px">SUA VIDA. SEU JOGO.</small>
     <h2 id="authTitle">Entrar na sua conta</h2>
     <p class="auth-subtitle" id="authSubtitle">Sua jornada continua de onde parou, em qualquer dispositivo.</p>
     <div class="auth-toggle">
@@ -298,6 +298,12 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
     <div class="auth-divider"><span>ou</span></div>
     <button class="btn btn-block" type="button" id="authGoogle">Continuar com Google</button>
     <button class="auth-link" type="button" id="authForgot">Esqueci minha senha</button>
+    <form class="form hidden" id="authRecoveryForm">
+      <label>Nova senha<input class="input" id="authNewPassword" type="password" required minlength="6" placeholder="Mínimo de 6 caracteres" autocomplete="new-password"></label>
+      <label>Confirmar nova senha<input class="input" id="authNewPasswordConfirm" type="password" required minlength="6" placeholder="Digite a nova senha de novo" autocomplete="new-password"></label>
+      <button class="btn btn-primary" id="authRecoverySubmit" type="submit">Salvar nova senha</button>
+    </form>
+    <button class="auth-link hidden" type="button" id="authRecoveryBack">Voltar para o login</button>
     <p class="auth-note">Ao criar uma conta, seus dados passam a ser salvos na nuvem e continuam salvos também neste dispositivo.</p>
     <div class="auth-offline hidden" id="authOfflineNote">Login na nuvem ainda não configurado neste app. Preencha SUPABASE_URL e SUPABASE_ANON_KEY no código (veja o README) para ativar.</div>
   </div>
@@ -307,7 +313,7 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
 <aside class="sidebar">
   <div class="brand">
     <div class="brand-mark">RITMO<span> × </span>GG FIT</div>
-    <small>YOUR LIFE. YOUR GAME.</small>
+    <small>SUA VIDA. SEU JOGO.</small>
   </div>
 
   <div class="nav-label">JORNADA</div>
@@ -665,6 +671,8 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
         <button class="btn" id="accountLoginButton">Entrar / criar conta</button>
         <button class="btn btn-danger hidden" id="accountLogoutButton">Sair da conta</button>
       </div>
+      <button class="btn btn-ghost btn-block hidden" id="accountLinkGoogleButton" style="margin-top:10px">Vincular conta Google</button>
+      <p class="small muted hidden" id="accountLinkNote" style="margin-top:8px">Vincular o Google permite entrar com ele depois, usando esta mesma conta.</p>
     </div>
   </section>
 
@@ -772,6 +780,7 @@ let supabaseClient = null;
 let currentUser = null;
 let cloudSaveTimer = null;
 let authMode = "login";
+let recoveryMode = false;
 
 function initSupabase(){
   if(!supabaseConfigured){
@@ -791,6 +800,61 @@ function authMessage(text, type){
   if(!el) return;
   el.textContent = text;
   el.className = "auth-message show " + (type || "error");
+}
+
+/* Os erros do Supabase vêm em inglês — traduz os mais comuns para
+   pt-BR. Erros desconhecidos ganham uma mensagem genérica em pt-BR
+   e o detalhe original vai para o console. */
+function translateAuthError(error){
+  if(!error) return "Não foi possível completar. Tente novamente.";
+  const code = String((error.code || "")).toLowerCase();
+  const msg = String((error.message || "")).toLowerCase();
+  const raw = code + " " + msg;
+  if(raw.includes("email_not_confirmed") || raw.includes("email not confirmed"))
+    return "E-mail não confirmado. Abra sua caixa de entrada e clique no link de confirmação.";
+  if(raw.includes("invalid_credentials") || raw.includes("invalid login credentials"))
+    return "E-mail ou senha incorretos.";
+  if(raw.includes("user_already_exists") || raw.includes("user already registered") || raw.includes("already registered"))
+    return "Este e-mail já tem uma conta. Tente entrar com e-mail e senha.";
+  if(raw.includes("identity_already_exists") || raw.includes("identity already exists"))
+    return "Este e-mail já está cadastrado com outro login. Entre com e-mail e senha e vincule o Google na página Personagem.";
+  if(raw.includes("identity_not_found"))
+    return "Conta Google não vinculada. Entre com e-mail e senha e vincule o Google na página Personagem.";
+  if(raw.includes("weak_password") || raw.includes("at least 6 characters") || raw.includes("password should be"))
+    return "A senha precisa ter no mínimo 6 caracteres.";
+  if(raw.includes("same_password") || raw.includes("should be different"))
+    return "A nova senha precisa ser diferente da atual.";
+  if(raw.includes("otp_expired") || raw.includes("expired") || raw.includes("invalid or has expired"))
+    return "O link expirou ou já foi usado. Peça um novo e-mail.";
+  if(raw.includes("access_denied") || raw.includes("cancelled") || raw.includes("canceled"))
+    return "Login cancelado. Tente novamente.";
+  if(raw.includes("provider is not enabled") || raw.includes("unsupported provider"))
+    return "Login com Google ainda não ativado no Supabase. Ative o provedor Google e tente de novo.";
+  if(raw.includes("email address") && raw.includes("invalid"))
+    return "Confira o e-mail digitado.";
+  if(raw.includes("too many requests") || raw.includes("rate limit"))
+    return "Muitas tentativas. Espere alguns minutos e tente de novo.";
+  if(raw.includes("user not found"))
+    return "Não encontramos uma conta com esse e-mail.";
+  console.warn("RITMO: erro de auth sem tradução:", error);
+  return "Não foi possível completar. Tente novamente.";
+}
+
+/* Lê erros que voltam na URL depois do Google / e-mail (ex.:
+   #error=...&error_code=identity_already_exists). A biblioteca
+   do Supabase limpa o endereço depois de processar, então isso
+   precisa ser lido ANTES de qualquer await. */
+function readAuthUrlError(){
+  try{
+    const fromHash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const fromQuery = new URLSearchParams(window.location.search);
+    const err = fromHash.get("error") || fromQuery.get("error");
+    if(!err) return null;
+    return {
+      code: fromHash.get("error_code") || fromQuery.get("error_code") || err,
+      message: (fromHash.get("error_description") || fromQuery.get("error_description") || err).replace(/\+/g, " ")
+    };
+  }catch(e){ return null; }
 }
 
 function setAuthMode(mode){
@@ -818,7 +882,7 @@ function showAuthScreen(show){
 function updateAccountUI(){
   const email = currentUser ? currentUser.email : null;
   const displayName = currentUser
-    ? (currentUser.user_metadata && currentUser.user_metadata.display_name) || state.profile.name || "Player"
+    ? (currentUser.user_metadata && currentUser.user_metadata.display_name) || state.profile.name || "Jogador"
     : "—";
   $("accountEmail").textContent = email || "—";
   $("accountName").textContent = displayName;
@@ -832,6 +896,8 @@ function updateAccountUI(){
       : "Seus dados estão salvos apenas neste dispositivo. Faça login para sincronizar sua jornada na nuvem.");
   $("accountLoginButton").classList.toggle("hidden", !!currentUser);
   $("accountLogoutButton").classList.toggle("hidden", !currentUser);
+  $("accountLinkGoogleButton").classList.toggle("hidden", !currentUser);
+  $("accountLinkNote").classList.toggle("hidden", !currentUser);
   $("sidebarAccount").textContent = !supabaseConfigured
     ? "Modo local · sem login na nuvem"
     : (currentUser ? "Conta: " + email : "Sem sessão · modo local");
@@ -947,10 +1013,66 @@ async function handleAuthSubmit(event){
       // A sessão é aplicada pelo listener onAuthStateChange.
     }
   }catch(error){
-    authMessage("Não foi possível completar: " + (error.message || "erro desconhecido."), "error");
+    authMessage("Não foi possível completar: " + translateAuthError(error), "error");
   }finally{
     button.disabled = false;
   }
+}
+
+async function handleRecoverySubmit(event){
+  event.preventDefault();
+  if(!supabaseClient){
+    authMessage("Login na nuvem ainda não configurado.", "error");
+    return;
+  }
+  const p1 = $("authNewPassword").value;
+  const p2 = $("authNewPasswordConfirm").value;
+  if(p1.length < 6){
+    authMessage("A senha precisa ter no mínimo 6 caracteres.", "error");
+    return;
+  }
+  if(p1 !== p2){
+    authMessage("As senhas não são iguais. Digite a nova senha de novo.", "error");
+    return;
+  }
+  const button = $("authRecoverySubmit");
+  button.disabled = true;
+  try{
+    const { error } = await supabaseClient.auth.updateUser({ password: p1 });
+    if(error) throw error;
+    authMessage("Senha alterada! Entre com sua nova senha.", "success");
+    exitRecoveryMode();
+  }catch(error){
+    authMessage("Não foi possível alterar a senha: " + translateAuthError(error), "error");
+  }finally{
+    button.disabled = false;
+  }
+}
+
+function enterRecoveryMode(){
+  recoveryMode = true;
+  showAuthScreen(true);
+  $("authTitle").textContent = "Definir nova senha";
+  $("authSubtitle").textContent = "Digite sua nova senha para recuperar o acesso.";
+  $("authForm").classList.add("hidden");
+  document.querySelector(".auth-toggle").classList.add("hidden");
+  document.querySelector(".auth-divider").classList.add("hidden");
+  $("authGoogle").classList.add("hidden");
+  $("authForgot").classList.add("hidden");
+  $("authRecoveryForm").classList.remove("hidden");
+  $("authRecoveryBack").classList.remove("hidden");
+}
+
+function exitRecoveryMode(){
+  recoveryMode = false;
+  $("authForm").classList.remove("hidden");
+  document.querySelector(".auth-toggle").classList.remove("hidden");
+  document.querySelector(".auth-divider").classList.remove("hidden");
+  $("authGoogle").classList.remove("hidden");
+  $("authForgot").classList.remove("hidden");
+  $("authRecoveryForm").classList.add("hidden");
+  $("authRecoveryBack").classList.add("hidden");
+  setAuthMode("login");
 }
 
 async function handleForgotPassword(){
@@ -967,7 +1089,7 @@ async function handleForgotPassword(){
     redirectTo: window.location.origin + window.location.pathname
   });
   if(error){
-    authMessage("Não foi possível enviar o e-mail: " + error.message, "error");
+    authMessage("Não foi possível enviar o e-mail: " + translateAuthError(error), "error");
   } else {
     authMessage("E-mail de redefinição enviado para " + email + ". Verifique sua caixa de entrada.", "success");
   }
@@ -982,7 +1104,22 @@ async function handleGoogleLogin(){
     provider: "google",
     options: { redirectTo: window.location.origin + window.location.pathname }
   });
-  if(error) authMessage("Não foi possível abrir o login com Google: " + error.message, "error");
+  if(error) authMessage("Não foi possível abrir o login com Google: " + translateAuthError(error), "error");
+}
+
+async function handleLinkGoogle(){
+  if(!supabaseClient || !currentUser){
+    toast("Entre com e-mail e senha primeiro para vincular o Google.");
+    return;
+  }
+  const { error } = await supabaseClient.auth.linkIdentity({
+    provider: "google",
+    options: { redirectTo: window.location.origin + window.location.pathname }
+  });
+  if(error){
+    authMessage("Não foi possível vincular o Google: " + translateAuthError(error), "error");
+    showAuthScreen(true);
+  }
 }
 
 async function handleLogout(){
@@ -1000,15 +1137,23 @@ function setupAuthUI(){
   $("authModeLogin").addEventListener("click", () => setAuthMode("login"));
   $("authModeSignup").addEventListener("click", () => setAuthMode("signup"));
   $("authForm").addEventListener("submit", handleAuthSubmit);
+  $("authRecoveryForm").addEventListener("submit", handleRecoverySubmit);
+  $("authRecoveryBack").addEventListener("click", exitRecoveryMode);
   $("authGoogle").addEventListener("click", handleGoogleLogin);
   $("authForgot").addEventListener("click", handleForgotPassword);
   $("accountLoginButton").addEventListener("click", () => { showAuthScreen(true); go("home"); });
   $("accountLogoutButton").addEventListener("click", handleLogout);
+  $("accountLinkGoogleButton").addEventListener("click", handleLinkGoogle);
   if(supabaseClient){
     supabaseClient.auth.onAuthStateChange(async (event, session) => {
       currentUser = session ? session.user : null;
       updateAccountUI();
+      if(event === "PASSWORD_RECOVERY"){
+        enterRecoveryMode();
+        return;
+      }
       if(currentUser){
+        if(recoveryMode){ enterRecoveryMode(); return; }
         showAuthScreen(false);
         await loadStateFromCloud();
         renderAll();
@@ -1018,6 +1163,13 @@ function setupAuthUI(){
 }
 
 async function bootAuth(){
+  /* Ler ANTES de qualquer await: a biblioteca do Supabase limpa o
+     endereço ao processar o retorno do Google / e-mail. */
+  const urlError = readAuthUrlError();
+  let urlIsRecovery = false;
+  try{
+    urlIsRecovery = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("type") === "recovery";
+  }catch(e){}
   try{ initSupabase(); }catch(e){ console.error("RITMO: initSupabase falhou:", e); }
   try{ setupAuthUI(); }catch(e){ console.error("RITMO: setupAuthUI falhou:", e); }
   try{ updateAccountUI(); }catch(e){ console.error("RITMO: updateAccountUI falhou:", e); }
@@ -1047,15 +1199,25 @@ async function bootAuth(){
     currentUser = data && data.session ? data.session.user : null;
     updateAccountUI();
     if(currentUser){
-      showAuthScreen(false);
-      await loadStateFromCloud();
+      if(urlIsRecovery || recoveryMode){
+        enterRecoveryMode();
+      } else {
+        showAuthScreen(false);
+        await loadStateFromCloud();
+      }
     } else {
       showAuthScreen(true);
+      if(urlError){
+        authMessage(translateAuthError(urlError), "error");
+      }
     }
   }catch(error){
     console.error("RITMO: falha ao verificar sessão:", error);
     // Sem sessão verificável e com Supabase configurado, exige login.
     showAuthScreen(true);
+    if(urlError){
+      authMessage(translateAuthError(urlError), "error");
+    }
   }
 }
 
@@ -1084,7 +1246,7 @@ function initialState(){
     version:1,
     createdAt:Date.now(),
     profile:{
-      name:"Player",
+      name:"Jogador",
       className:"Explorador",
       goal:"",
       rule:"Um passo de cada vez."
@@ -1557,7 +1719,7 @@ function buyReward(id){
 $("profileForm").addEventListener("submit",e=>{
   e.preventDefault();
   state.profile={
-    name:$("profileName").value.trim().slice(0,24)||"Player",
+    name:$("profileName").value.trim().slice(0,24)||"Jogador",
     className:$("profileClass").value.trim().slice(0,32)||"Explorador",
     goal:$("profileGoal").value.trim().slice(0,120),
     rule:$("profileRule").value.trim().slice(0,120)
@@ -2071,8 +2233,9 @@ function resetData(){
 ========================================================= */
 
 function addSettings(){
-  const footer=document.querySelector(".footer-note");
-  if(!footer)return;
+  const main=document.querySelector(".main");
+  if(!main)return;
+  const footer=main.querySelector(":scope > .footer-note");
   const box=document.createElement("div");
   box.className="card";
   box.style.marginTop="15px";
@@ -2085,7 +2248,8 @@ function addSettings(){
     </div>
     <button class="btn btn-danger btn-block" style="margin-top:10px" id="resetButton">Reiniciar todos os dados</button>
   `;
-  document.querySelector(".main").insertBefore(box,footer);
+  if(footer){ main.insertBefore(box,footer); }
+  else { main.appendChild(box); }
   $("exportButton").addEventListener("click",exportData);
   $("importFile").addEventListener("change",e=>importData(e.target.files[0]));
   $("resetButton").addEventListener("click",resetData);
