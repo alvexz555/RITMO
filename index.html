@@ -837,7 +837,10 @@ function translateAuthError(error){
   if(raw.includes("user not found"))
     return "Não encontramos uma conta com esse e-mail.";
   console.warn("RITMO: erro de auth sem tradução:", error);
-  return "Não foi possível completar. Tente novamente.";
+  const rawDetail = String(error.code || error.message || "").trim().slice(0, 120);
+  return rawDetail
+    ? "Não foi possível completar. Tente novamente. (Erro: " + rawDetail + ")"
+    : "Não foi possível completar. Tente novamente.";
 }
 
 /* Lê erros que voltam na URL depois do Google / e-mail (ex.:
