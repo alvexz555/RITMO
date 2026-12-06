@@ -1033,12 +1033,13 @@ async function bootAuth(){
     const params = new URLSearchParams(window.location.search);
     const oauthCode = params.get("code");
     if(oauthCode && supabaseClient.auth.exchangeCodeForSession){
+      // A biblioteca já pode ter trocado o código sozinha ao carregar;
+      // nesse caso a troca explícita falha com "código já usado" e isso
+      // NÃO é erro — segue para o getSession() e só mostra erro se
+      // não houver sessão nenhuma no final.
       const { error: exchangeError } = await supabaseClient.auth.exchangeCodeForSession(oauthCode);
       if(exchangeError){
-        console.error("RITMO: falha ao trocar código do Google por sessão:", exchangeError);
-        showAuthScreen(true);
-        authMessage("Não foi possível completar o login com Google: " + exchangeError.message, "error");
-        return;
+        console.info("RITMO: troca explícita do código não aplicada (a sessão pode já existir):", exchangeError.message);
       }
       window.history.replaceState({}, "", window.location.pathname);
     }
