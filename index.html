@@ -836,8 +836,12 @@ function translateAuthError(error){
     return "Muitas tentativas. Espere alguns minutos e tente de novo.";
   if(raw.includes("user not found"))
     return "Não encontramos uma conta com esse e-mail.";
+  if(raw.includes("unable to exchange external code") || raw.includes("exchange external code")){
+    const detail = [error.code, error.message].filter(Boolean).join(" — ").trim().slice(0, 160);
+    return "O Google não aceitou a troca de código. Confira o Client Secret no Supabase (Authentication → Providers → Google)." + (detail ? " (Erro: " + detail + ")" : "");
+  }
   console.warn("RITMO: erro de auth sem tradução:", error);
-  const rawDetail = String(error.code || error.message || "").trim().slice(0, 120);
+  const rawDetail = [error.code, error.message].filter(Boolean).join(" — ").trim().slice(0, 200);
   return rawDetail
     ? "Não foi possível completar. Tente novamente. (Erro: " + rawDetail + ")"
     : "Não foi possível completar. Tente novamente.";
