@@ -807,9 +807,12 @@ function setAuthMode(mode){
 }
 
 function showAuthScreen(show){
-  $("authScreen").classList.toggle("hidden", !show);
-  $("appRoot").style.display = show ? "none" : "";
-  document.querySelector(".bottom-nav").style.display = show ? "none" : "";
+  const screen = $("authScreen");
+  if(screen) screen.classList.toggle("hidden", !show);
+  const root = $("appRoot");
+  if(root) root.style.display = show ? "none" : "";
+  const bottomNav = document.querySelector(".bottom-nav");
+  if(bottomNav) bottomNav.style.display = show ? "none" : "";
 }
 
 function updateAccountUI(){
@@ -1017,9 +1020,9 @@ function setupAuthUI(){
 }
 
 async function bootAuth(){
-  initSupabase();
-  setupAuthUI();
-  updateAccountUI();
+  try{ initSupabase(); }catch(e){ console.error("RITMO: initSupabase falhou:", e); }
+  try{ setupAuthUI(); }catch(e){ console.error("RITMO: setupAuthUI falhou:", e); }
+  try{ updateAccountUI(); }catch(e){ console.error("RITMO: updateAccountUI falhou:", e); }
   if(!supabaseConfigured){
     // Sem credenciais: o app abre normalmente em modo local.
     showAuthScreen(false);
@@ -2078,14 +2081,25 @@ function addSettings(){
    INICIALIZAÇÃO
 ========================================================= */
 
-syncDay();
-addSettings();
-renderAll();
-go("home");
+try{
+  syncDay();
+  addSettings();
+  renderAll();
+  go("home");
+}catch(e){
+  console.error("RITMO: erro na inicialização do app:", e);
+}
 /* Fase 1 · Supabase: verifica a sessão e mostra a tela de login
    quando configurado e sem sessão. Sem credenciais, o app segue
    em modo local e a tela de login fica oculta. */
 bootAuth();
+/* Segurança: se a verificação de sessão travar ou falhar em
+   silêncio, a tela de login aparece mesmo assim após 1,5s. */
+setTimeout(() => {
+  try{
+    if(supabaseConfigured && !currentUser) showAuthScreen(true);
+  }catch(e){ console.error("RITMO: fallback de login falhou:", e); }
+}, 1500);
 
 window.RITMO={
   getState:()=>structuredClone(state),
