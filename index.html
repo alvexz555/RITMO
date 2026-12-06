@@ -66,6 +66,14 @@ button:focus-visible,input:focus-visible,select:focus-visible{
 }
 .stat-pill b{color:var(--lime)}
 .mobile-menu{display:none}
+.mobile-nav-backdrop{display:none;position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.55)}
+.mobile-nav-sheet{display:none;position:fixed;top:0;left:0;right:0;z-index:31;background:var(--panel);border-bottom:1px solid var(--line);padding:calc(12px + env(safe-area-inset-top)) 15px 14px;box-shadow:var(--shadow)}
+.mobile-nav-sheet .sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.mobile-nav-sheet .sheet-head strong{font-size:.85rem;letter-spacing:1px}
+.mobile-nav-sheet .sheet-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mobile-nav-sheet .sheet-grid button{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:11px;padding:12px 10px;font-weight:700;font-size:.82rem;display:flex;align-items:center;gap:10px;text-align:left}
+.mobile-nav-sheet .sheet-grid button span{font-size:1.05rem}
+.mobile-nav-sheet .sheet-grid button.active{color:var(--lime);border-color:var(--lime)}
 .view{display:none;animation:appear .2s ease}
 .view.active{display:block}
 @keyframes appear{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
@@ -202,7 +210,8 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
   .main{margin:0;padding:19px 15px 100px}
   .topbar{margin-bottom:24px}
   .mobile-menu{display:block}
-  .top-stats .stat-pill:nth-child(2){display:none}
+  .mobile-nav-sheet.open{display:block}
+  .mobile-nav-backdrop.open{display:block}
   .grid-3,.grid-2{grid-template-columns:1fr}
   .grid-4{grid-template-columns:1fr 1fr}
   .hud{grid-template-columns:1fr 1fr}
@@ -335,7 +344,7 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
 <main class="main">
   <header class="topbar">
     <div class="topbar-left">
-      <button class="btn mobile-menu" onclick="go('home')">☰</button>
+      <button class="btn mobile-menu" onclick="toggleMobileNav()">☰</button>
       <div>
         <h1 id="topTitle">Painel de hoje</h1>
         <p id="todayDate"></p>
@@ -347,6 +356,24 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
       <div class="stat-pill">♥ <b id="topHP">100 HP</b></div>
     </div>
   </header>
+
+  <!-- MENU DO CELULAR: todas as páginas (a barra de baixo só tem 5) -->
+  <div class="mobile-nav-backdrop" id="mobileNavBackdrop" onclick="toggleMobileNav(false)"></div>
+  <nav class="mobile-nav-sheet" id="mobileNavSheet" aria-label="Menu do RITMO">
+    <div class="sheet-head"><strong>RITMO × GG FIT</strong><button class="btn btn-ghost btn-small" onclick="toggleMobileNav(false)">✕ Fechar</button></div>
+    <div class="sheet-grid">
+      <button data-page="home"><span>⌂</span> Hoje</button>
+      <button data-page="missions"><span>◈</span> Missões</button>
+      <button data-page="workout"><span>⚡</span> GG FIT</button>
+      <button data-page="agenda"><span>▦</span> Agenda</button>
+      <button data-page="progress"><span>↗</span> Progressão</button>
+      <button data-page="finance"><span>◉</span> Finanças</button>
+      <button data-page="shop"><span>◇</span> Loja</button>
+      <button data-page="character"><span>♙</span> Personagem</button>
+      <button data-page="companion"><span>✧</span> Wattson</button>
+      <button data-page="review"><span>☑</span> Revisão diária</button>
+    </div>
+  </nav>
 
   <!-- HOJE -->
   <section class="view active" id="page-home">
@@ -1922,6 +1949,7 @@ const pageNames={
 
 function go(page){
   if(!pageNames[page])return;
+  toggleMobileNav(false);
 
   document.querySelectorAll(".view").forEach(v=>v.classList.remove("active"));
   $("page-"+page).classList.add("active");
@@ -1933,6 +1961,15 @@ function go(page){
   $("topTitle").textContent=pageNames[page];
   window.scrollTo({top:0,behavior:"smooth"});
   renderAll();
+}
+
+/* Menu do celular (botão ☰): abre/fecha o painel com todas as páginas. */
+function toggleMobileNav(force){
+  const sheet=$("mobileNavSheet"),backdrop=$("mobileNavBackdrop");
+  if(!sheet||!backdrop)return;
+  const open=typeof force==="boolean"?force:!sheet.classList.contains("open");
+  sheet.classList.toggle("open",open);
+  backdrop.classList.toggle("open",open);
 }
 
 document.querySelectorAll("[data-page]").forEach(button=>{
