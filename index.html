@@ -255,6 +255,9 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
 .auth-message.show{display:block}
 .auth-message.error{background:rgba(255,107,120,.12);color:#ffb3ba;border:1px solid rgba(255,107,120,.35)}
 .auth-message.success{background:rgba(184,243,107,.1);color:var(--lime);border:1px solid rgba(184,243,107,.35)}
+.auth-divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:.75rem;margin:16px 0}
+.auth-divider::before,.auth-divider::after{content:"";flex:1;height:1px;background:var(--line)}
+#authGoogle{background:#fff;color:#111;border:1px solid #ddd;font-weight:800;margin-top:2px}
 .auth-link{
   background:none;border:0;color:var(--muted);font-size:.8rem;
   text-decoration:underline;padding:4px 0;margin-top:12px;
@@ -292,6 +295,8 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
       <label>Senha<input class="input" id="authPassword" type="password" required minlength="6" placeholder="Mínimo de 6 caracteres" autocomplete="current-password"></label>
       <button class="btn btn-primary" id="authSubmit" type="submit">Entrar</button>
     </form>
+    <div class="auth-divider"><span>ou</span></div>
+    <button class="btn btn-block" type="button" id="authGoogle">Continuar com Google</button>
     <button class="auth-link" type="button" id="authForgot">Esqueci minha senha</button>
     <p class="auth-note">Ao criar uma conta, seus dados passam a ser salvos na nuvem e continuam salvos também neste dispositivo.</p>
     <div class="auth-offline hidden" id="authOfflineNote">Login na nuvem ainda não configurado neste app. Preencha SUPABASE_URL e SUPABASE_ANON_KEY no código (veja o README) para ativar.</div>
@@ -965,6 +970,18 @@ async function handleForgotPassword(){
   }
 }
 
+async function handleGoogleLogin(){
+  if(!supabaseConfigured || !supabaseClient){
+    authMessage("Login com Google ainda não configurado. Ative o provedor Google no Supabase primeiro.", "error");
+    return;
+  }
+  const { error } = await supabaseClient.auth.signInWithOAuth({
+    provider: "google",
+    options: { redirectTo: window.location.origin + window.location.pathname }
+  });
+  if(error) authMessage("Não foi possível abrir o login com Google: " + error.message, "error");
+}
+
 async function handleLogout(){
   if(supabaseClient){
     await supabaseClient.auth.signOut();
@@ -980,6 +997,7 @@ function setupAuthUI(){
   $("authModeLogin").addEventListener("click", () => setAuthMode("login"));
   $("authModeSignup").addEventListener("click", () => setAuthMode("signup"));
   $("authForm").addEventListener("submit", handleAuthSubmit);
+  $("authGoogle").addEventListener("click", handleGoogleLogin);
   $("authForgot").addEventListener("click", handleForgotPassword);
   $("accountLoginButton").addEventListener("click", () => { showAuthScreen(true); go("home"); });
   $("accountLogoutButton").addEventListener("click", handleLogout);
