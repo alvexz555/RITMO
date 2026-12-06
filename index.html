@@ -1012,8 +1012,6 @@ function setupAuthUI(){
         showAuthScreen(false);
         await loadStateFromCloud();
         renderAll();
-      } else if(supabaseConfigured){
-        showAuthScreen(true);
       }
     });
   }
@@ -1029,6 +1027,21 @@ async function bootAuth(){
     return;
   }
   try{
+    // Volta do login com Google: a URL traz ?code=... — trocar o
+    // código pela sessão explicitamente, em vez de depender só
+    // da detecção automática, e mostrar o erro se a troca falhar.
+    const params = new URLSearchParams(window.location.search);
+    const oauthCode = params.get("code");
+    if(oauthCode && supabaseClient.auth.exchangeCodeForSession){
+      const { error: exchangeError } = await supabaseClient.auth.exchangeCodeForSession(oauthCode);
+      if(exchangeError){
+        console.error("RITMO: falha ao trocar código do Google por sessão:", exchangeError);
+        showAuthScreen(true);
+        authMessage("Não foi possível completar o login com Google: " + exchangeError.message, "error");
+        return;
+      }
+      window.history.replaceState({}, "", window.location.pathname);
+    }
     const { data } = await supabaseClient.auth.getSession();
     currentUser = data && data.session ? data.session.user : null;
     updateAccountUI();
@@ -2094,12 +2107,14 @@ try{
    em modo local e a tela de login fica oculta. */
 bootAuth();
 /* Segurança: se a verificação de sessão travar ou falhar em
-   silêncio, a tela de login aparece mesmo assim após 1,5s. */
+   silêncio, a tela de login aparece mesmo assim após 3s — mas
+   nunca enquanto a troca do código do Google ainda está rolando. */
 setTimeout(() => {
   try{
-    if(supabaseConfigured && !currentUser) showAuthScreen(true);
+    const hasCode = new URLSearchParams(window.location.search).get("code");
+    if(supabaseConfigured && !currentUser && !hasCode) showAuthScreen(true);
   }catch(e){ console.error("RITMO: fallback de login falhou:", e); }
-}, 1500);
+}, 3000);
 
 window.RITMO={
   getState:()=>structuredClone(state),
