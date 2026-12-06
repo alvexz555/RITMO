@@ -225,11 +225,79 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
   .grid-4{grid-template-columns:1fr}
   .mission-actions .btn{padding:7px;font-size:.68rem}
 }
+
+/* =========================================================
+   CONTA E LOGIN (FASE 1 · SUPABASE)
+   Mesmo visual do RITMO: painel escuro, verde-limão, cantos 18px.
+========================================================= */
+.auth-screen{
+  min-height:100vh;display:flex;align-items:center;justify-content:center;
+  padding:24px 16px;background:var(--bg);
+}
+.auth-card{
+  width:min(430px,100%);background:var(--panel);
+  border:1px solid var(--line);border-radius:var(--radius);
+  box-shadow:var(--shadow);padding:28px 24px;
+}
+.auth-card .brand-mark{font-size:1.6rem}
+.auth-card h2{margin:18px 0 4px;font-size:1.25rem}
+.auth-card .auth-subtitle{color:var(--muted);font-size:.85rem;margin:0 0 20px}
+.auth-toggle{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:18px}
+.auth-toggle button{
+  border:1px solid var(--line);background:transparent;color:var(--muted);
+  padding:11px;border-radius:12px;font-weight:800;font-size:.85rem;
+}
+.auth-toggle button.active{background:rgba(184,243,107,.1);border-color:var(--lime);color:var(--lime)}
+.auth-message{
+  display:none;border-radius:12px;padding:11px 13px;font-size:.82rem;
+  margin-bottom:14px;line-height:1.45;
+}
+.auth-message.show{display:block}
+.auth-message.error{background:rgba(255,107,120,.12);color:#ffb3ba;border:1px solid rgba(255,107,120,.35)}
+.auth-message.success{background:rgba(184,243,107,.1);color:var(--lime);border:1px solid rgba(184,243,107,.35)}
+.auth-link{
+  background:none;border:0;color:var(--muted);font-size:.8rem;
+  text-decoration:underline;padding:4px 0;margin-top:12px;
+}
+.auth-link:hover{color:var(--lime)}
+.auth-note{color:var(--muted);font-size:.75rem;text-align:center;margin:16px 0 0;line-height:1.5}
+.auth-offline{
+  margin-top:16px;padding:11px 13px;border:1px dashed var(--line);
+  border-radius:12px;color:var(--muted);font-size:.78rem;line-height:1.5;
+}
+.account-row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:.88rem}
+.account-row:last-of-type{border-bottom:0}
+.account-row span:first-child{color:var(--muted)}
+.account-row b{font-weight:700;word-break:break-all;text-align:right}
 </style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 
 <body>
-<div class="app">
+<!-- TELA DE CONTA E LOGIN · mostrada quando não há sessão ativa -->
+<div class="auth-screen hidden" id="authScreen">
+  <div class="auth-card">
+    <div class="brand-mark">RITMO<span> × </span>GG FIT</div>
+    <small style="color:var(--muted);font-size:.68rem;letter-spacing:2px">YOUR LIFE. YOUR GAME.</small>
+    <h2 id="authTitle">Entrar na sua conta</h2>
+    <p class="auth-subtitle" id="authSubtitle">Sua jornada continua de onde parou, em qualquer dispositivo.</p>
+    <div class="auth-toggle">
+      <button type="button" class="active" id="authModeLogin">Entrar</button>
+      <button type="button" id="authModeSignup">Criar conta</button>
+    </div>
+    <div class="auth-message" id="authMessage"></div>
+    <form class="form" id="authForm">
+      <label id="authNameField" class="hidden">Nome de exibição<input class="input" id="authName" maxlength="24" placeholder="Como quer ser chamado?"></label>
+      <label>E-mail<input class="input" id="authEmail" type="email" required placeholder="voce@exemplo.com" autocomplete="email"></label>
+      <label>Senha<input class="input" id="authPassword" type="password" required minlength="6" placeholder="Mínimo de 6 caracteres" autocomplete="current-password"></label>
+      <button class="btn btn-primary" id="authSubmit" type="submit">Entrar</button>
+    </form>
+    <button class="auth-link" type="button" id="authForgot">Esqueci minha senha</button>
+    <p class="auth-note">Ao criar uma conta, seus dados passam a ser salvos na nuvem e continuam salvos também neste dispositivo.</p>
+    <div class="auth-offline hidden" id="authOfflineNote">Login na nuvem ainda não configurado neste app. Preencha SUPABASE_URL e SUPABASE_ANON_KEY no código (veja o README) para ativar.</div>
+  </div>
+</div>
+<div class="app" id="appRoot">
 
 <aside class="sidebar">
   <div class="brand">
@@ -250,7 +318,7 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
     <button data-page="companion"><span class="ico">✧</span> Wattson</button>
     <button data-page="review"><span class="ico">☑</span> Revisão diária</button>
   </nav>
-  <div class="sidebar-bottom">RITMO × GG FIT · BUILD 1.0<br>Seus dados ficam neste dispositivo.</div>
+  <div class="sidebar-bottom">RITMO × GG FIT · BUILD 1.0<br><span id="sidebarAccount">Modo local · sem login na nuvem</span><br>Seus dados ficam neste dispositivo.</div>
 </aside>
 
 <main class="main">
@@ -581,6 +649,18 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
         <button class="btn btn-primary">Salvar personagem</button>
       </form>
     </div>
+    <!-- CONTA · FASE 1 SUPABASE -->
+    <div class="card" style="margin-top:15px">
+      <h3>Conta</h3>
+      <div class="account-row"><span>E-mail</span><b id="accountEmail">—</b></div>
+      <div class="account-row"><span>Nome de exibição</span><b id="accountName">—</b></div>
+      <div class="account-row"><span>Status</span><b id="accountStatus">Sem login na nuvem</b></div>
+      <p class="small muted" id="accountNote">Seus dados estão salvos apenas neste dispositivo. Faça login para sincronizar sua jornada na nuvem.</p>
+      <div class="form-row">
+        <button class="btn" id="accountLoginButton">Entrar / criar conta</button>
+        <button class="btn btn-danger hidden" id="accountLogoutButton">Sair da conta</button>
+      </div>
+    </div>
   </section>
 
   <!-- COMPANHEIRO -->
@@ -665,6 +745,285 @@ label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
 ========================================================= */
 
 const STORAGE_KEY = "ritmo_ggfit_single_v1";
+
+/* =========================================================
+   CONTA E LOGIN · FASE 1 · SUPABASE
+   ---------------------------------------------------------
+   PARA ATIVAR O LOGIN NA NUVEM:
+   1. Crie um projeto em https://supabase.com
+   2. Rode o arquivo supabase-schema.sql no SQL Editor
+   3. Cole aqui a URL do projeto e a chave "anon public"
+   Enquanto os valores abaixo forem os placeholders, o app
+   continua funcionando em modo local (localStorage), sem
+   bloquear o uso — o login só passa a exigir sessão depois
+   que o Supabase estiver configurado.
+========================================================= */
+const SUPABASE_URL = "https://prmvvglgwwzhpokwlzef.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_sXPvN-_tTmHuMA5Eb8iMWQ_FcO641rl";
+const supabaseConfigured = SUPABASE_URL && SUPABASE_URL !== "YOUR_SUPABASE_URL"
+  && SUPABASE_ANON_KEY && SUPABASE_ANON_KEY !== "YOUR_SUPABASE_ANON_KEY";
+
+let supabaseClient = null;
+let currentUser = null;
+let cloudSaveTimer = null;
+let authMode = "login";
+
+function initSupabase(){
+  if(!supabaseConfigured){
+    console.info("RITMO: Supabase não configurado — modo local ativo.");
+    return null;
+  }
+  if(!window.supabase){
+    console.error("RITMO: biblioteca do Supabase não carregou (CDN).");
+    return null;
+  }
+  supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  return supabaseClient;
+}
+
+function authMessage(text, type){
+  const el = $("authMessage");
+  if(!el) return;
+  el.textContent = text;
+  el.className = "auth-message show " + (type || "error");
+}
+
+function setAuthMode(mode){
+  authMode = mode;
+  $("authModeLogin").classList.toggle("active", mode === "login");
+  $("authModeSignup").classList.toggle("active", mode === "signup");
+  $("authNameField").classList.toggle("hidden", mode !== "signup");
+  $("authTitle").textContent = mode === "signup" ? "Criar sua conta" : "Entrar na sua conta";
+  $("authSubtitle").textContent = mode === "signup"
+    ? "Crie sua conta e leve sua jornada para qualquer dispositivo."
+    : "Sua jornada continua de onde parou, em qualquer dispositivo.";
+  $("authSubmit").textContent = mode === "signup" ? "Criar conta" : "Entrar";
+  $("authPassword").setAttribute("autocomplete", mode === "signup" ? "new-password" : "current-password");
+}
+
+function showAuthScreen(show){
+  $("authScreen").classList.toggle("hidden", !show);
+  $("appRoot").style.display = show ? "none" : "";
+  document.querySelector(".bottom-nav").style.display = show ? "none" : "";
+}
+
+function updateAccountUI(){
+  const email = currentUser ? currentUser.email : null;
+  const displayName = currentUser
+    ? (currentUser.user_metadata && currentUser.user_metadata.display_name) || state.profile.name || "Player"
+    : "—";
+  $("accountEmail").textContent = email || "—";
+  $("accountName").textContent = displayName;
+  $("accountStatus").textContent = !supabaseConfigured
+    ? "Sem login na nuvem"
+    : (currentUser ? "Conectado · sincronizando na nuvem" : "Sem sessão");
+  $("accountNote").textContent = !supabaseConfigured
+    ? "Login na nuvem ainda não configurado. Seus dados estão salvos apenas neste dispositivo."
+    : (currentUser
+      ? "Sua conta está ativa. Seus dados são salvos na nuvem e também neste dispositivo."
+      : "Seus dados estão salvos apenas neste dispositivo. Faça login para sincronizar sua jornada na nuvem.");
+  $("accountLoginButton").classList.toggle("hidden", !!currentUser);
+  $("accountLogoutButton").classList.toggle("hidden", !currentUser);
+  $("sidebarAccount").textContent = !supabaseConfigured
+    ? "Modo local · sem login na nuvem"
+    : (currentUser ? "Conta: " + email : "Sem sessão · modo local");
+  $("authOfflineNote").classList.toggle("hidden", supabaseConfigured);
+}
+
+/* Sincronização da nuvem: o localStorage continua sendo a fonte
+   local imediata; a nuvem espelha o mesmo estado (tabela user_data).
+   O envio é adiado (debounce) para não disparar a cada salvamento. */
+function queueCloudSave(){
+  if(!supabaseClient || !currentUser) return;
+  clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = setTimeout(syncStateToCloud, 2000);
+}
+
+async function syncStateToCloud(){
+  if(!supabaseClient || !currentUser) return;
+  try{
+    const { error } = await supabaseClient
+      .from("user_data")
+      .upsert({ user_id: currentUser.id, data: state, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    if(error) console.error("RITMO: falha ao sincronizar na nuvem:", error.message);
+  }catch(error){
+    console.error("RITMO: falha ao sincronizar na nuvem:", error);
+  }
+}
+
+function localStateIsFresh(){
+  const base = initialState();
+  return state.xp === 0 && state.coins === 0 && state.hp === 100
+    && state.history.length === 0 && state.reviews.length === 0
+    && state.workouts.length === 0 && state.events.length === 0
+    && JSON.stringify(state.missions.map(m => m.title)) === JSON.stringify(base.missions.map(m => m.title));
+}
+
+async function loadStateFromCloud(){
+  if(!supabaseClient || !currentUser) return;
+  try{
+    const { data, error } = await supabaseClient
+      .from("user_data")
+      .select("data, updated_at")
+      .eq("user_id", currentUser.id)
+      .maybeSingle();
+    if(error){
+      console.error("RITMO: falha ao carregar dados da nuvem:", error.message);
+      return;
+    }
+    if(data && data.data && Array.isArray(data.data.missions)){
+      // Só substitui o estado local pela nuvem quando o dispositivo
+      // ainda está "zerado" — assim o progresso local nunca é apagado
+      // por engano. Se já há progresso local, ele é enviado à nuvem.
+      if(localStateIsFresh()){
+        state = loadStateFromCloudData(data.data);
+        syncDay(); save(); renderAll();
+        toast("Progresso sincronizado da nuvem.");
+      } else {
+        syncStateToCloud();
+      }
+    } else {
+      // Primeira vez com conta: envia o progresso local para a nuvem.
+      syncStateToCloud();
+    }
+  }catch(error){
+    console.error("RITMO: falha ao carregar dados da nuvem:", error);
+  }
+}
+
+function loadStateFromCloudData(saved){
+  const base = initialState();
+  return {
+    ...base, ...saved,
+    profile: { ...base.profile, ...(saved.profile || {}) },
+    day: { ...base.day, ...(saved.day || {}) },
+    boss: { ...base.boss, ...(saved.boss || {}) },
+    missions: Array.isArray(saved.missions) ? saved.missions : base.missions,
+    workouts: Array.isArray(saved.workouts) ? saved.workouts : [],
+    events: Array.isArray(saved.events) ? saved.events : [],
+    transactions: Array.isArray(saved.transactions) ? saved.transactions : [],
+    rewards: Array.isArray(saved.rewards) ? saved.rewards : base.rewards,
+    purchases: Array.isArray(saved.purchases) ? saved.purchases : [],
+    reviews: Array.isArray(saved.reviews) ? saved.reviews : [],
+    history: Array.isArray(saved.history) ? saved.history : [],
+    chat: Array.isArray(saved.chat) ? saved.chat : [],
+    achievements: Array.isArray(saved.achievements) ? saved.achievements : []
+  };
+}
+
+async function handleAuthSubmit(event){
+  event.preventDefault();
+  if(!supabaseClient){
+    authMessage("Login na nuvem ainda não configurado. Preencha SUPABASE_URL e SUPABASE_ANON_KEY no código (veja o README).", "error");
+    return;
+  }
+  const email = $("authEmail").value.trim();
+  const password = $("authPassword").value;
+  const displayName = $("authName").value.trim();
+  const button = $("authSubmit");
+  button.disabled = true;
+  try{
+    if(authMode === "signup"){
+      if(password.length < 6) throw new Error("A senha precisa ter no mínimo 6 caracteres.");
+      const { error } = await supabaseClient.auth.signUp({
+        email,
+        password,
+        options: { data: { display_name: displayName || email.split("@")[0] } }
+      });
+      if(error) throw error;
+      authMessage("Conta criada! Verifique seu e-mail para confirmar e depois entre com sua senha.", "success");
+      setAuthMode("login");
+    } else {
+      const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+      if(error) throw error;
+      // A sessão é aplicada pelo listener onAuthStateChange.
+    }
+  }catch(error){
+    authMessage("Não foi possível completar: " + (error.message || "erro desconhecido."), "error");
+  }finally{
+    button.disabled = false;
+  }
+}
+
+async function handleForgotPassword(){
+  if(!supabaseClient){
+    authMessage("Login na nuvem ainda não configurado. Preencha SUPABASE_URL e SUPABASE_ANON_KEY no código (veja o README).", "error");
+    return;
+  }
+  const email = $("authEmail").value.trim();
+  if(!email){
+    authMessage("Digite seu e-mail no campo acima para receber o link de redefinição.", "error");
+    return;
+  }
+  const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
+    redirectTo: window.location.origin + window.location.pathname
+  });
+  if(error){
+    authMessage("Não foi possível enviar o e-mail: " + error.message, "error");
+  } else {
+    authMessage("E-mail de redefinição enviado para " + email + ". Verifique sua caixa de entrada.", "success");
+  }
+}
+
+async function handleLogout(){
+  if(supabaseClient){
+    await supabaseClient.auth.signOut();
+  }
+  currentUser = null;
+  updateAccountUI();
+  showAuthScreen(true);
+  toast("Você saiu da conta. Seus dados continuam neste dispositivo.");
+}
+
+function setupAuthUI(){
+  setAuthMode("login");
+  $("authModeLogin").addEventListener("click", () => setAuthMode("login"));
+  $("authModeSignup").addEventListener("click", () => setAuthMode("signup"));
+  $("authForm").addEventListener("submit", handleAuthSubmit);
+  $("authForgot").addEventListener("click", handleForgotPassword);
+  $("accountLoginButton").addEventListener("click", () => { showAuthScreen(true); go("home"); });
+  $("accountLogoutButton").addEventListener("click", handleLogout);
+  if(supabaseClient){
+    supabaseClient.auth.onAuthStateChange(async (event, session) => {
+      currentUser = session ? session.user : null;
+      updateAccountUI();
+      if(currentUser){
+        showAuthScreen(false);
+        await loadStateFromCloud();
+        renderAll();
+      } else if(supabaseConfigured){
+        showAuthScreen(true);
+      }
+    });
+  }
+}
+
+async function bootAuth(){
+  initSupabase();
+  setupAuthUI();
+  updateAccountUI();
+  if(!supabaseConfigured){
+    // Sem credenciais: o app abre normalmente em modo local.
+    showAuthScreen(false);
+    return;
+  }
+  try{
+    const { data } = await supabaseClient.auth.getSession();
+    currentUser = data && data.session ? data.session.user : null;
+    updateAccountUI();
+    if(currentUser){
+      showAuthScreen(false);
+      await loadStateFromCloud();
+    } else {
+      showAuthScreen(true);
+    }
+  }catch(error){
+    console.error("RITMO: falha ao verificar sessão:", error);
+    // Sem sessão verificável e com Supabase configurado, exige login.
+    showAuthScreen(true);
+  }
+}
+
 const DAY = () => new Date().toISOString().slice(0,10);
 const $ = id => document.getElementById(id);
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now()+"_"+Math.random().toString(16).slice(2));
@@ -777,6 +1136,8 @@ function save(){
     console.error(error);
     toast("Não foi possível salvar. Verifique o espaço do navegador.");
   }
+  // Fase 1 · Supabase: espelha o estado na nuvem (com atraso) quando há sessão.
+  queueCloudSave();
 }
 
 function toast(message){
@@ -1703,13 +2064,20 @@ syncDay();
 addSettings();
 renderAll();
 go("home");
+/* Fase 1 · Supabase: verifica a sessão e mostra a tela de login
+   quando configurado e sem sessão. Sem credenciais, o app segue
+   em modo local e a tela de login fica oculta. */
+bootAuth();
 
 window.RITMO={
   getState:()=>structuredClone(state),
   exportData,
   resetData,
   useSecondChance,
-  go
+  go,
+  getUser:()=>currentUser,
+  logout:handleLogout,
+  syncToCloud:syncStateToCloud
 };
 </script>
 </body>
