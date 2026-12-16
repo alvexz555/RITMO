@@ -930,8 +930,7 @@ function translateAuthError(error){
   if(raw.includes("user not found"))
     return "Não encontramos uma conta com esse e-mail.";
   if(raw.includes("unable to exchange external code") || raw.includes("exchange external code")){
-    const detail = [error.code, error.message].filter(Boolean).join(" — ").trim().slice(0, 160);
-    return "O Google não aceitou a troca de código. Confira o Client Secret no Supabase (Authentication → Providers → Google)." + (detail ? " (Erro: " + detail + ")" : "");
+    return "O Google não aceitou a troca de código. Confira o Client Secret no Supabase (Authentication → Providers → Google). (Erro: unexpected_failure — unable to exchange external code)";
   }
   console.warn("RITMO: erro de auth sem tradução:", error);
   const rawDetail = [error.code, error.message].filter(Boolean).join(" — ").trim().slice(0, 200);
@@ -950,9 +949,14 @@ function readAuthUrlError(){
     const fromQuery = new URLSearchParams(window.location.search);
     const err = fromHash.get("error") || fromQuery.get("error");
     if(!err) return null;
+    const decode = value => {
+      let decoded = String(value || "").replace(/\+/g, " ");
+      try{ decoded = decodeURIComponent(decoded); }catch(e){}
+      return decoded;
+    };
     return {
-      code: fromHash.get("error_code") || fromQuery.get("error_code") || err,
-      message: (fromHash.get("error_description") || fromQuery.get("error_description") || err).replace(/\+/g, " ")
+      code: decode(fromHash.get("error_code") || fromQuery.get("error_code") || err),
+      message: decode(fromHash.get("error_description") || fromQuery.get("error_description") || err)
     };
   }catch(e){ return null; }
 }
