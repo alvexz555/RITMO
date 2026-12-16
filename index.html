@@ -808,6 +808,65 @@ let currentUser = null;
 let cloudSaveTimer = null;
 let authMode = "login";
 let recoveryMode = false;
+let cloudSyncReadyForUser = null;
+let cloudLoadPromise = null;
+let cloudLoadUserId = null;
+const CLOUD_OWNER_KEY = "ritmo_cloud_owner_v1";
+const LOCAL_UPDATED_KEY = "ritmo_local_updated_at_v1";
+const PENDING_AUTH_KEY = "ritmo_pending_auth_v1";
+// Capturado antes de qualquer save() da inicialização: é este carimbo
+// que diz se o progresso local já era mais novo que o da nuvem.
+const INITIAL_LOCAL_UPDATED_AT = localStorage.getItem(LOCAL_UPDATED_KEY);
+
+function authRedirectUrl(){
+  return window.location.origin + window.location.pathname;
+}
+function googleIdentity(user){
+  return !!user && Array.isArray(user.identities)
+    && user.identities.some(identity => identity.provider === "google");
+}
+function setPendingAuth(type){
+  try{
+    sessionStorage.setItem(PENDING_AUTH_KEY, JSON.stringify({
+      type, userId: currentUser ? currentUser.id : null, at: Date.now()
+    }));
+  }catch(e){}
+}
+function takePendingAuth(){
+  try{
+    const raw = sessionStorage.getItem(PENDING_AUTH_KEY);
+    sessionStorage.removeItem(PENDING_AUTH_KEY);
+    return raw ? JSON.parse(raw) : null;
+  }catch(e){ return null; }
+}
+function backupLocalState(reason){
+  try{
+    const key = "ritmo_local_backup_" + reason + "_" + Date.now();
+    localStorage.setItem(key, JSON.stringify({
+      saved_at: new Date().toISOString(),
+      owner: localStorage.getItem(CLOUD_OWNER_KEY),
+      state
+    }));
+    return key;
+  }catch(e){
+    console.error("RITMO: não foi possível guardar backup local:", e);
+    return null;
+  }
+}
+function backupCloudState(userId, cloudRow){
+  try{
+    const key = "ritmo_cloud_backup_" + userId + "_" + Date.now();
+    localStorage.setItem(key, JSON.stringify({
+      saved_at: new Date().toISOString(),
+      cloud_updated_at: cloudRow.updated_at || null,
+      data: cloudRow.data
+    }));
+    return key;
+  }catch(e){
+    console.error("RITMO: não foi possível guardar backup da nuvem:", e);
+    return null;
+  }
+}
 
 function initSupabase(){
   if(!supabaseConfigured){
@@ -818,7 +877,14 @@ function initSupabase(){
     console.error("RITMO: biblioteca do Supabase não carregou (CDN).");
     return null;
   }
-  supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: {
+      flowType: "pkce",
+      detectSessionInUrl: true,
+      persistSession: true,
+      autoRefreshToken: true
+    }
+  });
   return supabaseClient;
 }
 
@@ -930,8 +996,15 @@ function updateAccountUI(){
       : "Seus dados estão salvos apenas neste dispositivo. Faça login para sincronizar sua jornada na nuvem.");
   $("accountLoginButton").classList.toggle("hidden", !!currentUser);
   $("accountLogoutButton").classList.toggle("hidden", !currentUser);
-  $("accountLinkGoogleButton").classList.toggle("hidden", !currentUser);
+  const linkButton = $("accountLinkGoogleButton");
+  const linked = googleIdentity(currentUser);
+  linkButton.classList.toggle("hidden", !currentUser);
+  linkButton.disabled = linked;
+  linkButton.textContent = linked ? "Google vinculado" : "Vincular conta Google";
   $("accountLinkNote").classList.toggle("hidden", !currentUser);
+  $("accountLinkNote").textContent = linked
+    ? "O Google já está vinculado a esta conta. Você pode entrar com ele sem criar outra conta."
+    : "Vincular o Google permite entrar com ele depois, usando esta mesma conta e o mesmo progresso.";
   $("sidebarAccount").textContent = !supabaseConfigured
     ? "Modo local · sem login na nuvem"
     : (currentUser ? "Conta: " + email : "Sem sessão · modo local");
@@ -943,19 +1016,33 @@ function updateAccountUI(){
    O envio é adiado (debounce) para não disparar a cada salvamento. */
 function queueCloudSave(){
   if(!supabaseClient || !currentUser) return;
+  // Nunca enviar antes de decidir, com segurança, qual estado pertence
+  // a esta conta. Isso evita sobrescrever a nuvem durante o retorno
+  // do Google ou ao trocar de conta no mesmo aparelho.
+  if(cloudSyncReadyForUser !== currentUser.id) return;
   clearTimeout(cloudSaveTimer);
   cloudSaveTimer = setTimeout(syncStateToCloud, 2000);
 }
 
 async function syncStateToCloud(){
   if(!supabaseClient || !currentUser) return;
+  if(cloudSyncReadyForUser !== currentUser.id) return;
+  const userId = currentUser.id;
+  const snapshot = structuredClone(state);
   try{
     const { error } = await supabaseClient
       .from("user_data")
-      .upsert({ user_id: currentUser.id, data: state, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
-    if(error) console.error("RITMO: falha ao sincronizar na nuvem:", error.message);
+      .upsert({ user_id: userId, data: snapshot, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    if(error){
+      console.error("RITMO: falha ao sincronizar na nuvem:", error.message);
+      toast("Não foi possível sincronizar agora. Seu progresso continua salvo neste aparelho.");
+    } else if(currentUser && currentUser.id === userId){
+      localStorage.setItem(CLOUD_OWNER_KEY, userId);
+      localStorage.setItem(LOCAL_UPDATED_KEY, new Date().toISOString());
+    }
   }catch(error){
     console.error("RITMO: falha ao sincronizar na nuvem:", error);
+    toast("Não foi possível sincronizar agora. Seu progresso continua salvo neste aparelho.");
   }
 }
 
@@ -969,34 +1056,83 @@ function localStateIsFresh(){
 
 async function loadStateFromCloud(){
   if(!supabaseClient || !currentUser) return;
-  try{
-    const { data, error } = await supabaseClient
-      .from("user_data")
-      .select("data, updated_at")
-      .eq("user_id", currentUser.id)
-      .maybeSingle();
-    if(error){
-      console.error("RITMO: falha ao carregar dados da nuvem:", error.message);
-      return;
-    }
-    if(data && data.data && Array.isArray(data.data.missions)){
-      // Só substitui o estado local pela nuvem quando o dispositivo
-      // ainda está "zerado" — assim o progresso local nunca é apagado
-      // por engano. Se já há progresso local, ele é enviado à nuvem.
-      if(localStateIsFresh()){
-        state = loadStateFromCloudData(data.data);
-        syncDay(); save(); renderAll();
-        toast("Progresso sincronizado da nuvem.");
-      } else {
-        syncStateToCloud();
+  const userId = currentUser.id;
+  if(cloudLoadPromise && cloudLoadUserId === userId) return cloudLoadPromise;
+  cloudLoadUserId = userId;
+  cloudLoadPromise = (async () => {
+    try{
+      const { data, error } = await supabaseClient
+        .from("user_data")
+        .select("data, updated_at")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if(error){
+        console.error("RITMO: falha ao carregar dados da nuvem:", error.message);
+        toast("Não foi possível carregar a nuvem agora. Nada foi apagado neste aparelho.");
+        return;
       }
-    } else {
-      // Primeira vez com conta: envia o progresso local para a nuvem.
-      syncStateToCloud();
+      if(!currentUser || currentUser.id !== userId) return;
+
+      const owner = localStorage.getItem(CLOUD_OWNER_KEY);
+      const localUpdatedAt = Date.parse(INITIAL_LOCAL_UPDATED_AT || "");
+      const hasCloud = !!(data && data.data && Array.isArray(data.data.missions));
+
+      if(hasCloud){
+        const cloudUpdatedAt = Date.parse(data.updated_at || "");
+        const localIsNewer = owner === userId && Number.isFinite(localUpdatedAt)
+          && Number.isFinite(cloudUpdatedAt) && localUpdatedAt > cloudUpdatedAt;
+        if(localIsNewer){
+          backupCloudState(userId, data);
+          cloudSyncReadyForUser = userId;
+          await syncStateToCloud();
+        } else if(localStateIsFresh() || owner === userId || owner){
+          // Conta conhecida, aparelho zerado ou troca de conta: a nuvem
+          // desta conta prevalece, mas qualquer progresso local anterior
+          // fica guardado em backup local antes da troca.
+          if(!localStateIsFresh()) backupLocalState(owner && owner !== userId ? "outra-conta" : "antes-da-nuvem");
+          state = loadStateFromCloudData(data.data);
+          localStorage.setItem(CLOUD_OWNER_KEY, userId);
+          localStorage.setItem(LOCAL_UPDATED_KEY, data.updated_at || new Date().toISOString());
+          cloudSyncReadyForUser = userId;
+          syncDay(); save(); renderAll();
+          toast("Progresso sincronizado da nuvem.");
+        } else {
+          // Progresso local sem dono conhecido + progresso já existente
+          // na conta: não sobrescrever nenhum dos dois silenciosamente.
+          // O local fica em backup e a conta abre com os dados dela.
+          backupLocalState("conflito-sem-dono");
+          state = loadStateFromCloudData(data.data);
+          localStorage.setItem(CLOUD_OWNER_KEY, userId);
+          localStorage.setItem(LOCAL_UPDATED_KEY, data.updated_at || new Date().toISOString());
+          cloudSyncReadyForUser = userId;
+          syncDay(); save(); renderAll();
+          toast("Progresso da conta carregado. O progresso deste aparelho foi guardado em backup local.");
+        }
+      } else {
+        if(owner && owner !== userId && !localStateIsFresh()){
+          // Conta nova em aparelho usado por outra conta: preservar o
+          // progresso anterior em backup e começar esta conta zerada,
+          // sem transferir dados entre usuários.
+          backupLocalState("outra-conta");
+          state = initialState();
+          syncDay(); renderAll();
+        }
+        localStorage.setItem(CLOUD_OWNER_KEY, userId);
+        cloudSyncReadyForUser = userId;
+        save();
+        await syncStateToCloud();
+      }
+    }catch(error){
+      console.error("RITMO: falha ao carregar dados da nuvem:", error);
+      toast("Não foi possível carregar a nuvem agora. Nada foi apagado neste aparelho.");
+    } finally {
+      if(cloudLoadUserId === userId){
+        cloudLoadPromise = null;
+        cloudLoadUserId = null;
+      }
     }
-  }catch(error){
-    console.error("RITMO: falha ao carregar dados da nuvem:", error);
-  }
+  })();
+  return cloudLoadPromise;
 }
 
 function loadStateFromCloudData(saved){
@@ -1036,7 +1172,10 @@ async function handleAuthSubmit(event){
       const { error } = await supabaseClient.auth.signUp({
         email,
         password,
-        options: { data: { display_name: displayName || email.split("@")[0] } }
+        options: {
+          emailRedirectTo: authRedirectUrl(),
+          data: { display_name: displayName || email.split("@")[0] }
+        }
       });
       if(error) throw error;
       authMessage("Conta criada! Verifique seu e-mail para confirmar e depois entre com sua senha.", "success");
@@ -1120,7 +1259,7 @@ async function handleForgotPassword(){
     return;
   }
   const { error } = await supabaseClient.auth.resetPasswordForEmail(email, {
-    redirectTo: window.location.origin + window.location.pathname
+    redirectTo: authRedirectUrl()
   });
   if(error){
     authMessage("Não foi possível enviar o e-mail: " + translateAuthError(error), "error");
@@ -1134,11 +1273,21 @@ async function handleGoogleLogin(){
     authMessage("Login com Google ainda não configurado. Ative o provedor Google no Supabase primeiro.", "error");
     return;
   }
+  const button = $("authGoogle");
+  button.disabled = true;
+  setPendingAuth("login");
   const { error } = await supabaseClient.auth.signInWithOAuth({
     provider: "google",
-    options: { redirectTo: window.location.origin + window.location.pathname }
+    options: {
+      redirectTo: authRedirectUrl(),
+      queryParams: { prompt: "select_account" }
+    }
   });
-  if(error) authMessage("Não foi possível abrir o login com Google: " + translateAuthError(error), "error");
+  if(error){
+    takePendingAuth();
+    button.disabled = false;
+    authMessage("Não foi possível abrir o login com Google: " + translateAuthError(error), "error");
+  }
 }
 
 async function handleLinkGoogle(){
@@ -1146,17 +1295,49 @@ async function handleLinkGoogle(){
     toast("Entre com e-mail e senha primeiro para vincular o Google.");
     return;
   }
-  const { error } = await supabaseClient.auth.linkIdentity({
-    provider: "google",
-    options: { redirectTo: window.location.origin + window.location.pathname }
-  });
-  if(error){
-    authMessage("Não foi possível vincular o Google: " + translateAuthError(error), "error");
-    showAuthScreen(true);
+  if(googleIdentity(currentUser)){
+    toast("O Google já está vinculado a esta conta.");
+    updateAccountUI();
+    return;
+  }
+  const button = $("accountLinkGoogleButton");
+  button.disabled = true;
+  try{
+    // Confirma a sessão atual antes de vincular: linkIdentity precisa
+    // do usuário já logado e nunca deve virar um login/conta nova.
+    const { data, error: sessionError } = await supabaseClient.auth.getSession();
+    if(sessionError) throw sessionError;
+    if(!data.session || data.session.user.id !== currentUser.id){
+      throw new Error("Sua sessão expirou. Entre novamente com e-mail e senha para vincular o Google.");
+    }
+    currentUser = data.session.user;
+    if(googleIdentity(currentUser)){
+      updateAccountUI();
+      toast("O Google já está vinculado a esta conta.");
+      return;
+    }
+    setPendingAuth("link");
+    const { error } = await supabaseClient.auth.linkIdentity({
+      provider: "google",
+      options: {
+        redirectTo: authRedirectUrl(),
+        queryParams: { prompt: "select_account" }
+      }
+    });
+    if(error) throw error;
+  }catch(error){
+    takePendingAuth();
+    button.disabled = false;
+    const message = "Não foi possível vincular o Google: " + translateAuthError(error);
+    // Erro de vinculação não esconde o app nem derruba a sessão atual.
+    toast(message);
+    $("accountLinkNote").textContent = message + " Seu progresso continua nesta conta.";
   }
 }
 
 async function handleLogout(){
+  clearTimeout(cloudSaveTimer);
+  cloudSyncReadyForUser = null;
   if(supabaseClient){
     await supabaseClient.auth.signOut();
   }
@@ -1179,8 +1360,9 @@ function setupAuthUI(){
   $("accountLogoutButton").addEventListener("click", handleLogout);
   $("accountLinkGoogleButton").addEventListener("click", handleLinkGoogle);
   if(supabaseClient){
-    supabaseClient.auth.onAuthStateChange(async (event, session) => {
+    supabaseClient.auth.onAuthStateChange((event, session) => {
       currentUser = session ? session.user : null;
+      if(!currentUser) cloudSyncReadyForUser = null;
       updateAccountUI();
       if(event === "PASSWORD_RECOVERY"){
         enterRecoveryMode();
@@ -1189,8 +1371,14 @@ function setupAuthUI(){
       if(currentUser){
         if(recoveryMode){ enterRecoveryMode(); return; }
         showAuthScreen(false);
-        await loadStateFromCloud();
-        renderAll();
+        // Não aguardar chamadas do Supabase dentro do callback de auth;
+        // isso pode travar a inicialização da sessão em alguns navegadores.
+        setTimeout(async () => {
+          if(!currentUser) return;
+          await loadStateFromCloud();
+          updateAccountUI();
+          renderAll();
+        }, 0);
       }
     });
   }
@@ -1200,6 +1388,7 @@ async function bootAuth(){
   /* Ler ANTES de qualquer await: a biblioteca do Supabase limpa o
      endereço ao processar o retorno do Google / e-mail. */
   const urlError = readAuthUrlError();
+  const pendingAuth = takePendingAuth();
   let urlIsRecovery = false;
   try{
     urlIsRecovery = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("type") === "recovery";
@@ -1208,50 +1397,63 @@ async function bootAuth(){
   try{ setupAuthUI(); }catch(e){ console.error("RITMO: setupAuthUI falhou:", e); }
   try{ updateAccountUI(); }catch(e){ console.error("RITMO: updateAccountUI falhou:", e); }
   if(!supabaseConfigured){
-    // Sem credenciais: o app abre normalmente em modo local.
     showAuthScreen(false);
     return;
   }
   try{
-    // Volta do login com Google: a URL traz ?code=... — trocar o
-    // código pela sessão explicitamente, em vez de depender só
-    // da detecção automática, e mostrar o erro se a troca falhar.
-    const params = new URLSearchParams(window.location.search);
-    const oauthCode = params.get("code");
-    if(oauthCode && supabaseClient.auth.exchangeCodeForSession){
-      // A biblioteca já pode ter trocado o código sozinha ao carregar;
-      // nesse caso a troca explícita falha com "código já usado" e isso
-      // NÃO é erro — segue para o getSession() e só mostra erro se
-      // não houver sessão nenhuma no final.
-      const { error: exchangeError } = await supabaseClient.auth.exchangeCodeForSession(oauthCode);
-      if(exchangeError){
-        console.info("RITMO: troca explícita do código não aplicada (a sessão pode já existir):", exchangeError.message);
-      }
-      window.history.replaceState({}, "", window.location.pathname);
-    }
-    const { data } = await supabaseClient.auth.getSession();
+    // Com flowType PKCE + detectSessionInUrl, o supabase-js troca o
+    // ?code=... pela sessão uma única vez durante a inicialização.
+    // Não chamar exchangeCodeForSession de novo aqui: código e
+    // verificador são de uso único e a troca duplicada pode falhar.
+    const { data, error } = await supabaseClient.auth.getSession();
+    if(error) throw error;
     currentUser = data && data.session ? data.session.user : null;
+
+    if(currentUser){
+      // Atualiza identidades para confirmar vínculo Google sem criar
+      // outra conta e sem tocar nos dados.
+      const { data: userData } = await supabaseClient.auth.getUser();
+      if(userData && userData.user && userData.user.id === currentUser.id){
+        currentUser = userData.user;
+      }
+    }
     updateAccountUI();
+
     if(currentUser){
       if(urlIsRecovery || recoveryMode){
         enterRecoveryMode();
       } else {
         showAuthScreen(false);
         await loadStateFromCloud();
+        updateAccountUI();
+        renderAll();
+        if(urlError){
+          const message = translateAuthError(urlError);
+          toast(message);
+          $("accountLinkNote").textContent = message + " Seu progresso continua nesta conta.";
+        } else if(pendingAuth && pendingAuth.type === "link"){
+          if(pendingAuth.userId && pendingAuth.userId !== currentUser.id){
+            toast("A vinculação retornou para outra conta. Nenhum dado foi transferido.");
+          } else if(googleIdentity(currentUser)){
+            toast("Google vinculado a esta conta. Seu progresso foi preservado.");
+          } else {
+            toast("O retorno do Google foi recebido, mas o vínculo ainda não aparece. Atualize a página para conferir.");
+          }
+        } else if(pendingAuth && pendingAuth.type === "login"){
+          toast("Login com Google concluído.");
+        }
       }
     } else {
       showAuthScreen(true);
-      if(urlError){
-        authMessage(translateAuthError(urlError), "error");
-      }
+      if(urlError) authMessage(translateAuthError(urlError), "error");
+    }
+    if(urlError || window.location.search.includes("code=")){
+      window.history.replaceState({}, "", window.location.pathname);
     }
   }catch(error){
     console.error("RITMO: falha ao verificar sessão:", error);
-    // Sem sessão verificável e com Supabase configurado, exige login.
     showAuthScreen(true);
-    if(urlError){
-      authMessage(translateAuthError(urlError), "error");
-    }
+    authMessage(urlError ? translateAuthError(urlError) : translateAuthError(error), "error");
   }
 }
 
@@ -1363,6 +1565,7 @@ let confirmCallback=null;
 function save(){
   try{
     localStorage.setItem(STORAGE_KEY,JSON.stringify(state));
+    localStorage.setItem(LOCAL_UPDATED_KEY,new Date().toISOString());
   }catch(error){
     console.error(error);
     toast("Não foi possível salvar. Verifique o espaço do navegador.");
@@ -2266,6 +2469,7 @@ function importData(file){
 function resetData(){
   confirm("Apagar todos os dados?","Esta ação não pode ser desfeita. Exporte um backup antes, se quiser preservar seu progresso.",()=>{
     localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(LOCAL_UPDATED_KEY);
     state=initialState();
     save();renderAll();go("home");
     toast("Dados reiniciados.");
