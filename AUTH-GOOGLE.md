@@ -32,19 +32,23 @@ Auditoria e correções de autenticação realizadas em 2026-12-16.
 Nenhuma regra de economia foi alterada: XP, Microcoins, missões,
 conquistas, histórico e progresso continuam no mesmo estado.
 
-## Bloqueio externo encontrado em 2026-12-16
+## Estado externo observado em 2026-12-16
 
-Ao clicar em **Continuar com Google** no site publicado, o navegador foi
-para o endpoint de autorização do projeto Supabase, mas não chegou à tela
-de contas do Google. O retorno foi:
+Na primeira verificação ao vivo, o endpoint de autorização do Supabase
+retornou **Error code 526 / Invalid SSL certificate** antes de chegar ao
+Google. Minutos depois, o mesmo projeto voltou a responder:
 
-- **Error code 526**
-- **Invalid SSL certificate**
+- Auth health: HTTP 200.
+- Provedor Google: ativado nas configurações públicas de Auth.
+- Endpoint de autorização: redirecionou para `accounts.google.com`.
+- Callback enviado ao Google:
+  `https://prmvvglgwwzhpokwlzef.supabase.co/auth/v1/callback`.
 
-Isso acontece antes da autenticação com o Google e não é corrigido pelo
-código do RITMO. Também não foi possível confirmar a configuração atual
-pela Management API porque o token administrativo salvo retornou
-`Invalid access token`.
+Portanto, o 526 foi transitório naquele momento. Ainda não foi possível
+confirmar pela Management API o estado atual de manual linking e das
+URLs permitidas, porque o token administrativo salvo retornou
+`Invalid access token`. O Client Secret também não pode ser validado sem
+concluir um login/vínculo real com uma conta Google.
 
 ## Configuração manual que precisa ser conferida
 
@@ -98,5 +102,5 @@ no repositório ou em arquivos do projeto.
 8. Confirmar novamente o mesmo usuário e o mesmo progresso, sem conta
    duplicada e sem perda de dados.
 
-Enquanto o endpoint do Supabase responder 526, os passos 3–8 não podem
-ser concluídos de verdade, mesmo com o código corrigido.
+Se o endpoint do Supabase voltar a responder 526, os passos 3–8 devem
+ser interrompidos e repetidos depois que o projeto estiver saudável.
