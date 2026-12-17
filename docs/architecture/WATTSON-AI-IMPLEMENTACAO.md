@@ -77,8 +77,22 @@ ou abrir com `?ai-teste=1`. Nada baixa sem autorização vendo o tamanho.
   autorização de download nesta etapa; ambiente sem Ollama e RAM livre
   mínima). WebLLM/Ollama estão implementados e testados com mocks —
   validação real é o benchmark nas duas trilhas.
-- Cancelar download WebLLM só surte efeito ao fim da criação do engine
-  (lib não aceita AbortSignal); cache parcial pode permanecer.
+- Cancelar download tem efeito imediato na UI em qualquer fase
+  (detecção, download, validação, substituição): sai do estado
+  "baixando", mostra "Download cancelado" + "Tentar de novo" e a
+  conclusão tardia nunca instala nem vira "aprimorada". O engine
+  WebLLM roda em Web Worker dedicado — cancelar encerra o worker
+  (os bytes param com ele) e apaga o cache parcial
+  (`deleteModelAllInfoInCache`); parcial nunca conta como instalado
+  e retry espera a limpeza em fila, sem paralelo. Sem worker
+  disponível, a criação na thread principal é abandonada: os bytes
+  podem terminar em segundo plano, mas o engine tardio é descartado
+  e o parcial limpo antes do retry — a UI avisa isso. Se a limpeza
+  falhar, a UI avisa que arquivos temporários podem ter ficado sem
+  bloquear novo download. O commit final (registrar o novo e apagar
+  o antigo) desabilita o cancelar; antes dele, cancelar preserva o
+  modelo antigo. Exceção: sem espaço, com autorização explícita p/
+  liberar, o antigo sai antes do download (risco avisado na UI).
 - Sonda Ollama de página HTTPS pode falhar por mixed-content/CORS
   (`OLLAMA_ORIGINS`) — validar no VAIO.
 - RAM desconhecida (Safari) não exclui modelo grande na compatibilidade.

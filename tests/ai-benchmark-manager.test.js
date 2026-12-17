@@ -332,8 +332,8 @@ test('substituição segura: baixa novo -> valida -> só então apaga o antigo',
     'load:qwen3-1.7b',
     'chat:validacao',
     'unload',
+    'setMeta:qwen3-1.7b', // commit: registra o novo antes de apagar o antigo
     'delete:qwen3-0.6b',
-    'setMeta:qwen3-1.7b',
   ]);
   assert.equal((await manager.getInstalled()).modelId, 'qwen3-1.7b');
 });
@@ -393,4 +393,160 @@ test('removeInstalled autorizado apaga modelo e meta', async () => {
   assert.deepEqual(log, ['delete:qwen3-0.6b', 'deleteMeta']);
   assert.equal(await manager.getInstalled(), null);
   assert.deepEqual(await manager.storageReport(), { installed: null, occupiedMB: 0 });
+});
+
+/* ---------- Cancelamento de download (bug do POCO) ---------- */
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test('cancelar download: conclusão tardia não instala, parcial limpo, retry em fila funciona', async () => {
+  const log = [];
+  let release;
+  let downloads = 0;
+  const engine = {
+    name: 'webllm',
+    loaded: null,
+    async download(model) {
+      downloads += 1;
+      log.push(`download:${model.id}:${downloads}`);
+      /* Ignora o signal de propósito: simula o fundo que termina
+         depois do cancelamento (fallback sem worker). */
+      if (downloads === 1) await new Promise((resolve) => { release = resolve; });
+    },
+    async load(model) { this.loaded = model.id; log.push(`load:${model.id}`); },
+    async unload() { log.push('unload'); },
+    async deleteModel(model) { log.push(`delete:${model.id}`); },
+    async chat() { return { content: 'ok' }; },
+  };
+  const manager = new ModelManager({ memory: fakeMemory(log), engines: { webllm: engine } });
+  const controller = new AbortController();
+  const first = manager.install(NEW(), { authorized: true, signal: controller.signal });
+  await tick();
+  controller.abort();
+  const retry = manager.install(NEW(), { authorized: true });
+  await tick();
+  assert.equal(downloads, 1); // retry espera a limpeza, não roda em paralelo
+  release(); // fundo cancelado termina tarde
+  await assert.rejects(first, { name: 'AbortError' });
+  const result = await retry;
+  assert.equal(result.ok, true);
+  assert.equal((await manager.getInstalled()).modelId, 'qwen3-1.7b');
+  /* Parcial do cancelado apagado antes do segundo download. */
+  assert.ok(log.indexOf('delete:qwen3-1.7b') < log.indexOf('download:qwen3-1.7b:2'));
+  assert.equal(log.filter((e) => e.startsWith('setMeta')).length, 1); // só o retry registrou
+});
+
+test('cancelar na validação da substituição preserva o modelo antigo', async () => {
+  const log = [];
+  let releaseChat;
+  const engine = {
+    name: 'webllm',
+    loaded: null,
+    async download(model) { log.push(`download:${model.id}`); },
+    async load(model) { this.loaded = model.id; log.push(`load:${model.id}`); },
+    async unload() { log.push('unload'); },
+    async deleteModel(model) { log.push(`delete:${model.id}`); },
+    async chat() {
+      await new Promise((resolve) => { releaseChat = resolve; });
+      return { content: 'ok' }; // valida tarde, depois do cancelamento
+    },
+  };
+  const manager = new ModelManager({ memory: fakeMemory(log), engines: { webllm: engine } });
+  await seedInstalled(manager);
+  log.length = 0;
+  const controller = new AbortController();
+  const pending = manager.install(NEW(), {
+    authorized: true, hardware: { storageAvailableMB: 5000 }, signal: controller.signal,
+  });
+  await tick();
+  controller.abort();
+  releaseChat();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal((await manager.getInstalled()).modelId, 'qwen3-0.6b'); // antigo intacto
+  assert.ok(log.includes('delete:qwen3-1.7b')); // novo/parcial fora
+  assert.ok(!log.includes('delete:qwen3-0.6b'));
+  assert.ok(!log.some((e) => e.startsWith('setMeta')));
+});
+
+test('cancelar logo após validar (antes do commit) desfaz e preserva o antigo', async () => {
+  const log = [];
+  const controller = new AbortController();
+  const engine = {
+    name: 'webllm',
+    loaded: null,
+    async download(model) { log.push(`download:${model.id}`); },
+    async load(model) { this.loaded = model.id; },
+    async unload() {},
+    async deleteModel(model) { log.push(`delete:${model.id}`); },
+    async chat() {
+      controller.abort(); // usuário cancela no fim da validação
+      return { content: 'ok' };
+    },
+  };
+  const manager = new ModelManager({ memory: fakeMemory(log), engines: { webllm: engine } });
+  await seedInstalled(manager);
+  log.length = 0;
+  await assert.rejects(
+    manager.install(NEW(), {
+      authorized: true, hardware: { storageAvailableMB: 5000 }, signal: controller.signal,
+    }),
+    { name: 'AbortError' },
+  );
+  assert.equal((await manager.getInstalled()).modelId, 'qwen3-0.6b');
+  assert.ok(log.includes('delete:qwen3-1.7b'));
+  assert.ok(!log.includes('delete:qwen3-0.6b'));
+});
+
+test('cancelar com limpeza falhando reporta cleanupFailed e retry não bloqueia', async () => {
+  const log = [];
+  let deleteFails = true;
+  let downloads = 0;
+  const engine = {
+    name: 'webllm',
+    loaded: null,
+    async download(model, { signal } = {}) {
+      downloads += 1;
+      log.push(`download:${model.id}:${downloads}`);
+      if (downloads === 1) {
+        await new Promise((_, reject) => {
+          signal.addEventListener('abort', () => {
+            const error = new Error('Operação cancelada.');
+            error.name = 'AbortError';
+            reject(error);
+          }, { once: true });
+        });
+      }
+    },
+    async load(model) { this.loaded = model.id; },
+    async unload() {},
+    async deleteModel(model) {
+      log.push(`delete:${model.id}`);
+      if (deleteFails) throw new Error('cache travado');
+    },
+    async chat() { return { content: 'ok' }; },
+  };
+  const manager = new ModelManager({ memory: fakeMemory(log), engines: { webllm: engine } });
+  const controller = new AbortController();
+  const pending = manager.install(NEW(), { authorized: true, signal: controller.signal });
+  await tick();
+  controller.abort();
+  await assert.rejects(pending, (error) => error.name === 'AbortError'
+    && error.cleanupFailed === true);
+  assert.equal(await manager.getInstalled(), null); // parcial não conta como instalado
+  deleteFails = false;
+  const retry = await manager.install(NEW(), { authorized: true });
+  assert.equal(retry.ok, true); // parcial não bloqueou o novo download
+  assert.equal((await manager.getInstalled()).modelId, 'qwen3-1.7b');
+});
+
+test('cancelar na confirmação não baixa nada', async () => {
+  const { manager, log } = makeManager();
+  manager.confirm = () => new Promise(() => {}); // confirmação pendurada
+  const controller = new AbortController();
+  const pending = manager.install(NEW(), { authorized: true, signal: controller.signal });
+  await tick();
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(log, []);
+  assert.equal(await manager.getInstalled(), null);
 });

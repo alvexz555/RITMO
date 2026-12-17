@@ -219,14 +219,14 @@ function fakeDownloadEngine() {
   };
 }
 
-async function wattsonParaAprimorar({ installedId = null, hw = hardware, enabled = true } = {}) {
+async function wattsonParaAprimorar({ installedId = null, hw = hardware, enabled = true, engine: engineOverride = null } = {}) {
   const memory = fakeMemory();
   if (installedId) {
     await memory.setMeta('installedModel', {
       modelId: installedId, engine: 'webllm', sizeMB: 400, installedAt: '2026-12-17',
     });
   }
-  const engine = fakeDownloadEngine();
+  const engine = engineOverride ?? fakeDownloadEngine();
   const progress = [];
   // Sem confirm injetado de propósito: é o caminho de produção
   // (createWattson), onde o download já nasceu "cancelado" um dia.
@@ -290,4 +290,94 @@ test('improveForDevice: IA desligada não baixa nem pelo botão', async () => {
   const { wattson, engine } = await wattsonParaAprimorar({ enabled: false });
   await assert.rejects(() => wattson.improveForDevice(), /desligada/);
   assert.deepEqual(engine.downloads, []);
+});
+
+/* --- Cancelamento do download (bug do POCO) --- */
+
+test('improveForDevice: cancelar na detecção não baixa nada', async () => {
+  const { wattson, engine } = await wattsonParaAprimorar();
+  wattson.hardware = null;
+  wattson.ready = false;
+  wattson.init = () => new Promise(() => {}); // detecção pendurada
+  const controller = new AbortController();
+  const pending = wattson.improveForDevice({ signal: controller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.deepEqual(engine.downloads, []);
+  assert.equal(wattson.status().installed, null);
+  assert.equal(wattson.status().basicMode, true);
+});
+
+test('improveForDevice: cancelar download ignora conclusão tardia e retry instala', async () => {
+  let release;
+  let downloads = 0;
+  const deleted = [];
+  const engine = {
+    name: 'webllm',
+    downloads: [],
+    deleted,
+    async load() {},
+    async unload() {},
+    interrupt() {},
+    capabilities() { return { engine: 'webllm', implemented: true }; },
+    async isInstalled() { return false; },
+    async download(model) {
+      downloads += 1;
+      this.downloads.push(model.id);
+      /* Ignora o signal: fundo que termina depois do cancelamento. */
+      if (downloads === 1) await new Promise((resolve) => { release = resolve; });
+    },
+    async deleteModel(model) { deleted.push(model.id); },
+    async chat() { return { content: 'ok', toolCalls: [] }; },
+  };
+  const { wattson } = await wattsonParaAprimorar({ engine });
+  const controller = new AbortController();
+  const first = wattson.improveForDevice({ signal: controller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  controller.abort();
+  const retry = wattson.improveForDevice();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(downloads, 1); // retry em fila, sem paralelo com o fundo
+  release();
+  await assert.rejects(first, { name: 'AbortError' });
+  const result = await retry;
+  assert.equal(result.ok, true);
+  assert.deepEqual(engine.downloads, ['qwen3-1.7b', 'qwen3-1.7b']);
+  assert.deepEqual(deleted, ['qwen3-1.7b']); // parcial do cancelado limpo
+  assert.equal(wattson.status().installed.modelId, 'qwen3-1.7b');
+  assert.equal(wattson.status().installing, false);
+});
+
+test('durante o download, conversa responde pelas regras sem disputar o motor', async () => {
+  let release;
+  const engine = {
+    name: 'webllm',
+    downloads: [],
+    deleted: [],
+    async load() {},
+    async unload() {},
+    interrupt() {},
+    capabilities() { return { engine: 'webllm', implemented: true }; },
+    async isInstalled() { return false; },
+    async download(model) {
+      this.downloads.push(model.id);
+      await new Promise((resolve) => { release = resolve; });
+    },
+    async deleteModel(model) { this.deleted.push(model.id); },
+    async chat() { return { content: 'ok', toolCalls: [] }; },
+  };
+  const { wattson } = await wattsonParaAprimorar({ installedId: 'qwen3-0.6b', engine });
+  const controller = new AbortController();
+  const pending = wattson.improveForDevice({ signal: controller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(wattson.status().installing, true);
+  const reply = await wattson.chat('oi');
+  assert.equal(reply.mode, 'regras');
+  controller.abort();
+  release();
+  await assert.rejects(pending, { name: 'AbortError' });
+  /* Substituição cancelada: modelo antigo continua o instalado. */
+  assert.equal(wattson.status().installed.modelId, 'qwen3-0.6b');
+  assert.deepEqual(engine.deleted, ['qwen3-1.7b']);
 });

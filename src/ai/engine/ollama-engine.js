@@ -33,7 +33,14 @@ function resolveModel(model) {
  * linha. Aceita ReadableStream, async iterable ou texto puro — o fetch
  * real entrega stream; os testes injetam fakes simples.
  */
-async function readNdjson(response, onEvent) {
+function abortError() {
+  const error = new Error('Operação cancelada.');
+  error.name = 'AbortError';
+  return error;
+}
+
+async function readNdjson(response, onEvent, signal) {
+  if (signal?.aborted) throw abortError();
   let buffer = '';
   const feed = (text) => {
     buffer += text;
@@ -48,20 +55,30 @@ async function readNdjson(response, onEvent) {
   if (body && typeof body.getReader === 'function') {
     const reader = body.getReader();
     const decoder = new TextDecoder();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      feed(decoder.decode(value, { stream: true }));
+    const onAbort = () => { reader.cancel?.().catch(() => {}); };
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+    try {
+      for (;;) {
+        if (signal?.aborted) throw abortError();
+        const { done, value } = await reader.read();
+        if (signal?.aborted) throw abortError();
+        if (done) break;
+        feed(decoder.decode(value, { stream: true }));
+      }
+      feed(decoder.decode());
+    } finally {
+      signal?.removeEventListener?.('abort', onAbort);
     }
-    feed(decoder.decode());
   } else if (body && typeof body[Symbol.asyncIterator] === 'function') {
     const decoder = new TextDecoder();
     for await (const chunk of body) {
+      if (signal?.aborted) throw abortError();
       feed(typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true }));
     }
   } else if (typeof response?.text === 'function') {
     feed(await response.text());
   }
+  if (signal?.aborted) throw abortError();
   const rest = buffer.trim();
   if (rest) onEvent(JSON.parse(rest));
 }
@@ -160,6 +177,7 @@ export class OllamaEngine extends BaseAIEngine {
    */
   async download(model, { onProgress, signal } = {}) {
     const resolved = this.#requireTag(model);
+    if (signal?.aborted) throw abortError();
     const response = await this.#json('/api/pull', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -180,7 +198,8 @@ export class OllamaEngine extends BaseAIEngine {
         progress = bestProgress;
       }
       onProgress({ progress, text: String(event?.status ?? '') });
-    });
+    }, signal);
+    if (signal?.aborted) throw abortError();
     onProgress?.({ progress: 1, text: 'download concluído' });
   }
 
@@ -202,14 +221,16 @@ export class OllamaEngine extends BaseAIEngine {
    * Marca o modelo como ativo. NÃO baixa nada: sem o modelo instalado
    * no Ollama, erro claro — download() é o passo autorizado separado.
    */
-  async load(model, { onProgress } = {}) {
+  async load(model, { onProgress, signal } = {}) {
     const resolved = this.#requireTag(model);
+    if (signal?.aborted) throw abortError();
     if (!(await this.isInstalled(resolved))) {
       throw new Error(
         `modelo não instalado no Ollama: ${resolved.ollamaTag}. ` +
           'O download é um passo separado, com autorização do usuário.',
       );
     }
+    if (signal?.aborted) throw abortError();
     this.activeModel = resolved;
     onProgress?.({ progress: 1, text: 'modelo pronto' });
   }
@@ -311,7 +332,7 @@ export class OllamaEngine extends BaseAIEngine {
             };
           }
         }
-      });
+      }, this.chatController?.signal ?? options?.signal);
       if (stream) emit(filter.flush());
 
       return {

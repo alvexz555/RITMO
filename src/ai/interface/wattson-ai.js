@@ -35,6 +35,48 @@ function withTimeout(promise, ms, fallback) {
   ]);
 }
 
+function abortError(details = {}) {
+  const error = new Error('Operação cancelada.');
+  error.name = 'AbortError';
+  Object.assign(error, details);
+  return error;
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw abortError();
+}
+
+/** Espera com prazo E cancelamento: abortar rejeita na hora. */
+function raceAbortTimeout(promise, signal, ms) {
+  const tracked = Promise.resolve(promise);
+  tracked.catch(() => {});
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(abortError());
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+    tracked.then(
+      (value) => {
+        clearTimeout(timer);
+        signal?.removeEventListener?.('abort', onAbort);
+        if (signal?.aborted) reject(abortError());
+        else resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        signal?.removeEventListener?.('abort', onAbort);
+        reject(signal?.aborted ? abortError() : error);
+      },
+    );
+  });
+}
+
 const SYSTEM_PROMPT = [
   'Você é o Wattson, assistente local do RITMO. Responda em português, direto e útil.',
   'Use as ferramentas quando precisar consultar ou agir no RITMO; nunca invente dados do usuário.',
@@ -91,6 +133,8 @@ export class WattsonAI {
     this.loadedKey = null;
     this.abortController = null;
     this.ready = false;
+    this.installing = 0; // downloads/validações em andamento (incl. limpeza)
+    this.installSeq = 0; // só a instalação mais recente atualiza o estado
   }
 
   /** Detecta hardware, lê preferências e o modelo instalado. Não baixa nada.
@@ -130,6 +174,7 @@ export class WattsonAI {
       manualModelId: this.manualModelId,
       hardware: this.hardware,
       occupiedMB: this.installed?.sizeMB ?? 0,
+      installing: this.installing > 0,
     };
   }
 
@@ -165,8 +210,9 @@ export class WattsonAI {
    * (a UI só passa depois do usuário confirmar vendo o tamanho).
    * Se já houver modelo, faz a substituição segura do ModelManager.
    */
-  async installModel(modelId, { authorized = false, signal, engine, authorizedFreeSpace } = {}) {
+  async installModel(modelId, { authorized = false, signal, engine, authorizedFreeSpace, onProgress } = {}) {
     if (!this.enabled) throw new Error('IA desligada neste aparelho: download não permitido.');
+    throwIfAborted(signal);
     const model = getModel(modelId);
     if (!model) throw new Error(`Modelo desconhecido: ${modelId}`);
     if (!this.compatibleModels().some((m) => m.id === modelId)) {
@@ -182,15 +228,34 @@ export class WattsonAI {
       }
       chosen = { ...model, engine };
     }
-    const result = await this.manager.install(chosen, {
-      authorized,
-      hardware: this.hardware,
-      signal,
-      authorizedFreeSpace,
-    });
-    this.installed = await this.manager.getInstalled();
-    this.loadedKey = null;
-    return result;
+    throwIfAborted(signal);
+    const seq = ++this.installSeq;
+    this.installing += 1;
+    try {
+      const result = await this.manager.install(chosen, {
+        authorized,
+        hardware: this.hardware,
+        signal,
+        authorizedFreeSpace,
+        onProgress,
+      });
+      /* Conclusão tardia de uma operação cancelada/substituída por um
+         retry não atualiza o estado: só a mais recente manda. */
+      if (seq === this.installSeq) {
+        this.installed = await this.manager.getInstalled();
+        this.loadedKey = null;
+      }
+      return result;
+    } catch (error) {
+      if (seq === this.installSeq) {
+        /* Cancelou/falhou: relê o registro real (antigo preservado ou
+           nenhum) sem deixar a UI fingir instalação. */
+        this.installed = await withTimeout(this.manager.getInstalled(), 1500, this.installed);
+      }
+      throw error;
+    } finally {
+      this.installing -= 1;
+    }
   }
 
   /**
@@ -223,13 +288,26 @@ export class WattsonAI {
    * @returns {Promise<object>} resultado do ModelManager ou
    *   {ok:true, alreadyBest:true} / {ok:false, reason:'sem-modelo-compativel'}
    */
-  async improveForDevice({ signal, authorizedFreeSpace = false } = {}) {
+  async improveForDevice(options = {}) {
+    this.installing += 1;
+    try {
+      return await this.#improveForDevice(options);
+    } finally {
+      this.installing -= 1;
+    }
+  }
+
+  async #improveForDevice({ signal, authorizedFreeSpace = false, onProgress } = {}) {
     if (!this.enabled) throw new Error('IA desligada neste aparelho: download não permitido.');
+    throwIfAborted(signal);
+    onProgress?.({ phase: 'detect', progress: null, text: 'Verificando seu dispositivo…' });
     if (!this.hardware) {
       // Init já terminou sem hardware (detecção falhou): tenta de
-      // novo de verdade, em vez de reler o resultado velho.
-      await withTimeout(this.ready ? this.redetect() : this.init(), 4000, null);
+      // novo de verdade, em vez de reler o resultado velho. Cancelar
+      // nesta fase rejeita na hora e nada é baixado.
+      await raceAbortTimeout(this.ready ? this.redetect() : this.init(), signal, 4000);
     }
+    throwIfAborted(signal);
     if (!this.hardware) {
       throw new Error('Não consegui detectar as capacidades deste aparelho agora. Tente de novo.');
     }
@@ -239,20 +317,27 @@ export class WattsonAI {
     }
     const installedModel = this.installed ? getModel(this.installed.modelId) : null;
     if (installedModel && installedModel.paramsB >= best.model.paramsB) {
+      throwIfAborted(signal);
       return { ok: true, alreadyBest: true, installed: this.installed, best };
     }
-    await this.setSelectionMode('auto');
+    await raceAbortTimeout(this.setSelectionMode('auto'), signal, 2500);
+    throwIfAborted(signal);
     const result = await this.installModel(best.model.id, {
       authorized: true, // o clique no botão É a autorização
       signal,
       engine: best.engine,
       authorizedFreeSpace,
+      onProgress,
     });
     return { ...result, best };
   }
 
   async removeModel({ authorized = false } = {}) {
     if (!authorized) throw new Error('Remoção de modelo exige autorização explícita.');
+    if (this.installing > 0) {
+      throw new Error('Download em andamento: cancele o download antes de remover o modelo.');
+    }
+    this.installSeq += 1; // conclusão tardia não ressuscita estado
     await this.unloadActive();
     const result = await this.manager.removeInstalled({ authorized });
     this.installed = null;
@@ -274,15 +359,17 @@ export class WattsonAI {
     if (this.activeEngine) this.engines[this.activeEngine]?.interrupt?.();
   }
 
-  async #ensureLoaded(route) {
+  async #ensureLoaded(route, signal) {
     const engineName = route.engine ?? this.installed?.engine;
     const model = route.model ?? getModel(this.installed?.modelId);
     if (!engineName || !model) return null;
     const key = `${engineName}:${model.id}`;
     if (this.loadedKey === key) return this.engines[engineName];
     await this.unloadActive();
+    throwIfAborted(signal);
     const engine = this.engines[engineName];
-    await engine.load(model, { onProgress: this.onProgress });
+    await engine.load(model, { onProgress: this.onProgress, signal });
+    throwIfAborted(signal);
     this.activeEngine = engineName;
     this.activeModelId = model.id;
     this.loadedKey = key;
@@ -328,7 +415,9 @@ export class WattsonAI {
     this.#saveHistory('user', message);
 
     const route = this.recommend(message);
-    const useModel = this.enabled && this.installed && route.model;
+    /* Durante download/validação/limpeza o motor está ocupado:
+       conversa responde pelas regras, sem disputar o engine. */
+    const useModel = this.enabled && this.installed && route.model && this.installing === 0;
 
     if (!useModel) {
       const reply = await this.engines.regras.chat(
@@ -344,7 +433,7 @@ export class WattsonAI {
     this.abortController = new AbortController();
     const effectiveSignal = signal ?? this.abortController.signal;
     try {
-      const engine = await this.#ensureLoaded(route);
+      const engine = await this.#ensureLoaded(route, effectiveSignal);
       const context = buildContext(this.getState());
       const messages = [
         { role: 'system', content: `${SYSTEM_PROMPT}\n${contextToPrompt(context)}` },
@@ -422,6 +511,9 @@ export class WattsonAI {
   }
 
   async clearMemory() {
+    if (this.installing > 0) {
+      throw new Error('Download em andamento: cancele o download antes de apagar a memória.');
+    }
     const installed = this.installed;
     await this.memory.clearMemory();
     // Apagar a conversa não desinstala o modelo: o registro do modelo

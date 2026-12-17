@@ -19,6 +19,17 @@
  *     risco no resultado (se a validação falhar, fica sem modelo).
  *   - `confirm`, se injetado, é uma trava ADICIONAL (pergunta antes de
  *     agir); ele nunca substitui o `authorized`.
+ *   - Cancelamento (AbortSignal) vale em qualquer fase antes do
+ *     commit: detecção/confirmação, download, validação e substituição
+ *     abortam, o modelo novo/parcial é apagado, a meta não muda e o
+ *     antigo fica intacto. Conclusão tardia de um download cancelado
+ *     nunca registra meta. O commit (registrar o novo e só então
+ *     apagar o antigo) é o ponto sem volta — a UI desabilita o
+ *     cancelar nele. Exceção já autorizada à parte: sem espaço, com
+ *     authorizedFreeSpace o antigo sai antes do download (risco
+ *     avisado); cancelar depois disso deixa o app sem modelo.
+ *   - Operações são serializadas: retry após cancelar espera a
+ *     limpeza do fundo abandonado terminar, nunca roda em paralelo.
  *
  * Dependências injetadas:
  *   memory: { getMeta(key), setMeta(key, value), deleteMeta(key) }
@@ -29,6 +40,21 @@
 import * as registry from './model_registry.js';
 
 const META_KEY = 'installedModel';
+
+function abortError(details = {}) {
+  const error = new Error('Operação cancelada.');
+  error.name = 'AbortError';
+  Object.assign(error, details);
+  return error;
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) throw abortError();
+}
+
+function isAbort(error, signal) {
+  return signal?.aborted || error?.name === 'AbortError';
+}
 
 /** Resolve modelo (objeto do registry ou id) p/ objeto completo ou null. */
 function resolveModel(model) {
@@ -99,6 +125,14 @@ export class ModelManager {
     this.confirm = confirm;
     this.onProgress = onProgress;
     this.now = now ?? (() => new Date());
+    this.operationTail = Promise.resolve();
+  }
+
+  /** Serializa install/replace/remove (retry espera a limpeza anterior). */
+  #enqueue(operation) {
+    const run = this.operationTail.then(operation, operation);
+    this.operationTail = run.catch(() => {});
+    return run;
   }
 
   /** @returns {Promise<{modelId,engine,sizeMB,installedAt}|null>} */
@@ -162,10 +196,36 @@ export class ModelManager {
     }
   }
 
-  async requireConfirm(action, detail) {
+  async requireConfirm(action, detail, signal) {
+    throwIfAborted(signal);
     if (!this.confirm) return;
-    const ok = await this.confirm({ action, ...detail });
+    const ok = await Promise.race([
+      Promise.resolve().then(() => this.confirm({ action, ...detail })),
+      new Promise((_, reject) => {
+        signal?.addEventListener?.('abort', () => reject(abortError()), { once: true });
+      }),
+    ]);
+    throwIfAborted(signal);
     if (!ok) throw new Error(`ModelManager.${action}: cancelado na confirmação`);
+  }
+
+  /** Progresso por operação (UI) com fallback p/ o callback global. */
+  #progress(onProgress, event) {
+    (onProgress ?? this.onProgress)?.(event);
+  }
+
+  /**
+   * Apaga o modelo novo/parcial após cancelamento ou falha.
+   * @returns {Promise<{cleanupFailed:boolean}>} nunca lança: quem
+   * chamou decide como avisar; parcial não registrado não bloqueia retry.
+   */
+  async #cleanupPartial(model) {
+    try {
+      await this.deleteModelFiles(model.id, model.engine);
+      return { cleanupFailed: false };
+    } catch {
+      return { cleanupFailed: true };
+    }
   }
 
   /**
@@ -173,23 +233,35 @@ export class ModelManager {
    * Validação: load + chat curto 'Responda só: ok' em non-thinking.
    * @returns {Promise<{ok:true}|{ok:false, reason:string, error:string}>}
    */
-  async downloadAndValidate(model, { signal } = {}) {
+  async downloadAndValidate(model, { signal, onProgress } = {}) {
     const { name, engine } = this.engineFor(model);
-    this.onProgress?.({ phase: 'download', modelId: model.id, engine: name });
+    throwIfAborted(signal);
+    this.#progress(onProgress, { phase: 'download', modelId: model.id, engine: name });
     if (name !== 'regras') {
       if (typeof engine.download !== 'function') {
         throw new Error(`ModelManager: motor "${name}" não implementa download()`);
       }
-      await engine.download(model, { signal, onProgress: this.onProgress ?? undefined });
+      /* Abort aqui propaga como AbortError (download cancelado nunca
+         vira "validação falhou" nem instala pela conclusão tardia). */
+      await engine.download(model, {
+        signal,
+        onProgress: onProgress ?? this.onProgress ?? undefined,
+      });
     }
-    this.onProgress?.({ phase: 'validate', modelId: model.id, engine: name });
+    throwIfAborted(signal);
+    this.#progress(onProgress, { phase: 'validate', modelId: model.id, engine: name });
     try {
-      await engine.load(model);
+      await engine.load(model, {
+        signal,
+        onProgress: onProgress ?? this.onProgress ?? undefined,
+      });
+      throwIfAborted(signal);
       const reply = await engine.chat(
         [{ role: 'user', content: 'Responda só: ok' }],
         [],
         { thinking: false, signal },
       );
+      throwIfAborted(signal);
       if (!/\bok\b/i.test(String(reply?.content ?? ''))) {
         return {
           ok: false,
@@ -199,6 +271,13 @@ export class ModelManager {
       }
       return { ok: true };
     } catch (error) {
+      if (isAbort(error, signal)) {
+        throw abortError({
+          backgroundDownload: error?.backgroundDownload ?? false,
+          cleanupFailed: error?.cleanupFailed ?? false,
+          partialCleaned: error?.partialCleaned ?? false,
+        });
+      }
       return { ok: false, reason: 'validacao-falhou', error: String(error?.message ?? error) };
     } finally {
       if (typeof engine.unload === 'function') {
@@ -211,11 +290,14 @@ export class ModelManager {
     }
   }
 
-  /** Apaga os arquivos de um modelo pelo motor dele (best effort se sumiu). */
+  /** Apaga os arquivos de um modelo pelo motor dele. Sem motor capaz
+      de apagar, lança — parcial não limpo tem que ser detectado. */
   async deleteModelFiles(modelId, engineName) {
     if (engineName === 'regras') return;
     const engine = this.engines[engineName];
-    if (!engine || typeof engine.deleteModel !== 'function') return;
+    if (!engine || typeof engine.deleteModel !== 'function') {
+      throw new Error(`ModelManager: motor "${engineName ?? '?'}" não sabe apagar modelo`);
+    }
     await engine.deleteModel(resolveModel(modelId) ?? { id: modelId, engine: engineName });
   }
 
@@ -233,27 +315,64 @@ export class ModelManager {
   /**
    * Instala um modelo. Se já houver OUTRO instalado, delega p/ replace
    * (modelo único). Sem authorized:true lança erro e não baixa nada.
+   * Serializado: retry após cancelar espera a limpeza anterior.
    * @returns {Promise<object>} {ok, installed?|reason?, alreadyInstalled?}
    */
-  async install(modelInput, { authorized, hardware = {}, signal, authorizedFreeSpace } = {}) {
+  install(modelInput, options = {}) {
+    return this.#enqueue(() => this.#install(modelInput, options));
+  }
+
+  async #install(modelInput, { authorized, hardware = {}, signal, authorizedFreeSpace, onProgress } = {}) {
     this.requireAuthorized(authorized, 'install');
+    throwIfAborted(signal);
     const model = resolveModel(modelInput);
     if (!model?.id) throw new Error('ModelManager.install: modelo inválido');
     const current = await this.getInstalled();
+    throwIfAborted(signal);
     if (current?.modelId === model.id) {
       return { ok: true, alreadyInstalled: true, installed: current };
     }
     if (current) {
-      return this.replace(model, { authorized, hardware, signal, authorizedFreeSpace });
+      return this.#replace(model, { authorized, hardware, signal, authorizedFreeSpace, onProgress });
     }
-    await this.requireConfirm('install', { model });
-    const validation = await this.downloadAndValidate(model, { signal });
+    await this.requireConfirm('install', { model }, signal);
+    let validation;
+    try {
+      validation = await this.downloadAndValidate(model, { signal, onProgress });
+    } catch (error) {
+      if (isAbort(error, signal)) {
+        const { cleanupFailed } = error?.partialCleaned
+          ? { cleanupFailed: false }
+          : await this.#cleanupPartial(model);
+        throw abortError({
+          backgroundDownload: error?.backgroundDownload ?? false,
+          cleanupFailed: cleanupFailed || (error?.cleanupFailed ?? false),
+        });
+      }
+      throw error;
+    }
     if (!validation.ok) {
-      await this.deleteModelFiles(model.id, model.engine).catch(() => {});
-      return { ok: false, reason: validation.reason, error: validation.error, installed: null };
+      const { cleanupFailed } = await this.#cleanupPartial(model);
+      return {
+        ok: false, reason: validation.reason, error: validation.error,
+        installed: null, cleanupFailed,
+      };
+    }
+    /* Commit: a partir daqui a UI desabilita o cancelar. Se o abort
+       já tinha sido pedido antes do commit, desfaz tudo. */
+    this.#progress(onProgress, { phase: 'commit', modelId: model.id, engine: model.engine });
+    if (signal?.aborted) {
+      const { cleanupFailed } = await this.#cleanupPartial(model);
+      throw abortError({ cleanupFailed });
     }
     const installed = await this.registerInstalled(model);
-    return { ok: true, installed };
+    if (signal?.aborted) {
+      let rollbackFailed = false;
+      try { await this.memory.deleteMeta(META_KEY); } catch { rollbackFailed = true; }
+      const { cleanupFailed } = await this.#cleanupPartial(model);
+      throw abortError({ cleanupFailed: cleanupFailed || rollbackFailed });
+    }
+    return { ok: true, installed, committed: true };
   }
 
   /**
@@ -261,19 +380,25 @@ export class ModelManager {
    * Sem espaço p/ os dois e sem authorizedFreeSpace: retorna
    * {ok:false, needsSpaceAuthorization:true, ...} sem baixar nada.
    */
-  async replace(
+  replace(modelInput, options = {}) {
+    return this.#enqueue(() => this.#replace(modelInput, options));
+  }
+
+  async #replace(
     modelInput,
-    { authorized, hardware = {}, signal, authorizedFreeSpace = false } = {},
+    { authorized, hardware = {}, signal, authorizedFreeSpace = false, onProgress } = {},
   ) {
     this.requireAuthorized(authorized, 'replace');
+    throwIfAborted(signal);
     const model = resolveModel(modelInput);
     if (!model?.id) throw new Error('ModelManager.replace: modelo inválido');
     const current = await this.getInstalled();
-    if (!current) return this.install(model, { authorized, hardware, signal });
+    throwIfAborted(signal);
+    if (!current) return this.#install(model, { authorized, hardware, signal, onProgress });
     if (current.modelId === model.id) {
       return { ok: true, alreadyInstalled: true, installed: current };
     }
-    await this.requireConfirm('replace', { model, current });
+    await this.requireConfirm('replace', { model, current }, signal);
 
     const downloadMB = model.downloadMB ?? 0;
     const available = hardware?.storageAvailableMB;
@@ -295,36 +420,77 @@ export class ModelManager {
 
     let freedSpaceFirst = false;
     if (lacksSpace && authorizedFreeSpace) {
+      throwIfAborted(signal);
       // Caminho de risco autorizado: apaga o antigo ANTES de validar o novo.
       await this.deleteModelFiles(current.modelId, current.engine);
       await this.memory.deleteMeta(META_KEY);
       freedSpaceFirst = true;
+      if (signal?.aborted) throw abortError({ freedSpaceFirst: true });
     }
 
-    const validation = await this.downloadAndValidate(model, { signal });
+    let validation;
+    try {
+      validation = await this.downloadAndValidate(model, { signal, onProgress });
+    } catch (error) {
+      if (isAbort(error, signal)) {
+        /* Novo/parcial fora; antigo e meta intactos (salvo o caminho
+           de risco autorizado acima, já avisado na UI). */
+        const { cleanupFailed } = error?.partialCleaned
+          ? { cleanupFailed: false }
+          : await this.#cleanupPartial(model);
+        throw abortError({
+          backgroundDownload: error?.backgroundDownload ?? false,
+          cleanupFailed: cleanupFailed || (error?.cleanupFailed ?? false),
+          ...(freedSpaceFirst ? { freedSpaceFirst: true } : {}),
+        });
+      }
+      throw error;
+    }
     if (!validation.ok) {
-      // Novo fora; antigo (se ainda existe) e meta intactos.
-      await this.deleteModelFiles(model.id, model.engine).catch(() => {});
+      const { cleanupFailed } = await this.#cleanupPartial(model);
       return {
         ok: false,
         reason: validation.reason,
         error: validation.error,
         installed: freedSpaceFirst ? null : current,
+        cleanupFailed,
         ...(freedSpaceFirst
           ? { risk: 'antigo-apagado-antes-da-validacao', freedSpaceFirst: true }
           : {}),
       };
     }
 
-    if (!freedSpaceFirst) {
-      // Só agora, com o novo validado, o antigo sai.
-      await this.deleteModelFiles(current.modelId, current.engine);
+    /* Commit: registra o novo ANTES de apagar o antigo — cancelar
+       até aqui desfaz p/ o antigo intacto; depois que o antigo sai,
+       não há volta (a UI desabilita o cancelar nesta fase). */
+    this.#progress(onProgress, { phase: 'commit', modelId: model.id, engine: model.engine });
+    if (signal?.aborted) {
+      const { cleanupFailed } = await this.#cleanupPartial(model);
+      throw abortError({ cleanupFailed, ...(freedSpaceFirst ? { freedSpaceFirst: true } : {}) });
     }
     const installed = await this.registerInstalled(model);
+    if (signal?.aborted && !freedSpaceFirst) {
+      let rollbackFailed = false;
+      try { await this.memory.setMeta(META_KEY, current); } catch { rollbackFailed = true; }
+      const { cleanupFailed } = await this.#cleanupPartial(model);
+      throw abortError({ cleanupFailed: cleanupFailed || rollbackFailed });
+    }
+    let oldCleanupFailed = false;
+    if (!freedSpaceFirst) {
+      try {
+        await this.deleteModelFiles(current.modelId, current.engine);
+      } catch {
+        /* Novo já registrado e válido; antigo órfão não vira modelo
+           principal nem bloqueia uso — só é reportado. */
+        oldCleanupFailed = true;
+      }
+    }
     return {
       ok: true,
       installed,
       replaced: current,
+      committed: true,
+      ...(oldCleanupFailed ? { oldCleanupFailed: true } : {}),
       ...(freedSpaceFirst
         ? { risk: 'antigo-apagado-antes-da-validacao', freedSpaceFirst: true }
         : {}),
@@ -332,13 +498,16 @@ export class ModelManager {
   }
 
   /** Remove o modelo instalado e a meta. Sem authorized:true, lança erro. */
-  async removeInstalled({ authorized } = {}) {
-    this.requireAuthorized(authorized, 'removeInstalled');
-    const current = await this.getInstalled();
-    if (!current) return { ok: true, removed: null };
-    await this.requireConfirm('removeInstalled', { current });
-    await this.deleteModelFiles(current.modelId, current.engine);
-    await this.memory.deleteMeta(META_KEY);
-    return { ok: true, removed: current };
+  removeInstalled(options = {}) {
+    return this.#enqueue(async () => {
+      const { authorized } = options;
+      this.requireAuthorized(authorized, 'removeInstalled');
+      const current = await this.getInstalled();
+      if (!current) return { ok: true, removed: null };
+      await this.requireConfirm('removeInstalled', { current });
+      await this.deleteModelFiles(current.modelId, current.engine);
+      await this.memory.deleteMeta(META_KEY);
+      return { ok: true, removed: current };
+    });
   }
 }

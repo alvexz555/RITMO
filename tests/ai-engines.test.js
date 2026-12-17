@@ -97,6 +97,7 @@ function fakeWebLLM(chatImpl) {
     },
     hasModelInCache: async (modelId) => cache.has(modelId),
     deleteModelInCache: async (modelId) => cache.delete(modelId),
+    deleteModelAllInfoInCache: async (modelId) => cache.delete(modelId),
   };
   return { lib, cache, created };
 }
@@ -110,9 +111,10 @@ test('WebLLMEngine load/download/isInstalled/deleteModel com lib fake', async ()
   const progress = [];
   await engine.download(model, { onProgress: (p) => progress.push(p) });
   assert.deepEqual(
-    progress.map((p) => p.progress),
+    progress.map((p) => p.progress).filter((value) => value != null),
     [0.5, 1],
   );
+  assert.equal(progress[0].cancelMode, 'main'); // lib injetada sem worker: fallback
   assert.equal(created[0].modelId, 'Qwen3-1.7B-q4f16_1-MLC');
   assert.equal(created[0].unloaded, true); // download não mantém carregado
   assert.equal(engine.loadedModelId, null);
@@ -214,6 +216,120 @@ test('WebLLMEngine chat sem streaming normaliza toolCalls e retry sem tools', as
   assert.deepEqual(reply.toolCalls, [
     { name: 'consultar_missoes', arguments: { filtro: 'hoje' } },
   ]);
+});
+
+test('WebLLMEngine cancelar download encerra o worker na hora e limpa o parcial', async () => {
+  const cache = new Set();
+  const deleted = [];
+  let release;
+  let creates = 0;
+  const lib = {
+    CreateMLCEngine: async () => { throw new Error('não deveria usar thread principal'); },
+    CreateWebWorkerMLCEngine: async (worker, modelId, { initProgressCallback }) => {
+      creates += 1;
+      initProgressCallback({ progress: 0.6, text: 'baixando' });
+      if (creates === 1) await new Promise((resolve) => { release = resolve; });
+      if (worker.terminated) throw new Error('worker encerrado');
+      cache.add(modelId);
+      return {
+        unload: async () => {},
+        interruptGenerate: () => {},
+        chat: { completions: { create: async () => ({ choices: [{ message: { content: 'ok' } }] }) } },
+      };
+    },
+    hasModelInCache: async (modelId) => cache.has(modelId),
+    deleteModelAllInfoInCache: async (modelId) => { deleted.push(modelId); cache.delete(modelId); },
+  };
+  const workers = [];
+  const engine = new WebLLMEngine({
+    loadLibrary: async () => lib,
+    createWorker: () => {
+      const worker = { terminated: false, terminate() { this.terminated = true; } };
+      workers.push(worker);
+      return worker;
+    },
+  });
+  const controller = new AbortController();
+  const pending = engine.download(getModel('qwen3-1.7b'), { signal: controller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  controller.abort();
+  /* Rejeita sem esperar o fundo liberar: o worker morreu. */
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(workers[0].terminated, true);
+  assert.deepEqual(deleted, ['Qwen3-1.7B-q4f16_1-MLC']); // parcial apagado
+  assert.equal(cache.size, 0);
+  release(); // conclusão tardia do fundo não repovoa o cache
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(cache.size, 0);
+  assert.equal(await engine.isInstalled(getModel('qwen3-1.7b')), false);
+
+  /* Tentar de novo depois de cancelar funciona (worker novo). */
+  await engine.download(getModel('qwen3-1.7b'));
+  assert.equal(creates, 2);
+  assert.equal(workers.length, 2);
+  assert.equal(await engine.isInstalled(getModel('qwen3-1.7b')), true);
+});
+
+test('WebLLMEngine sem worker: cancelar abandona, descarta o tardio e limpa', async () => {
+  const cache = new Set();
+  const deleted = [];
+  let release;
+  let lateEngine = null;
+  let creates = 0;
+  const lib = {
+    CreateMLCEngine: async (modelId, { initProgressCallback }) => {
+      creates += 1;
+      initProgressCallback({ progress: 0.6, text: 'baixando' });
+      if (creates === 1) await new Promise((resolve) => { release = resolve; });
+      cache.add(modelId);
+      lateEngine = {
+        unloaded: false,
+        unload: async () => { lateEngine.unloaded = true; },
+        interruptGenerate: () => {},
+        chat: { completions: { create: async () => ({ choices: [{ message: { content: 'ok' } }] }) } },
+      };
+      return lateEngine;
+    },
+    hasModelInCache: async (modelId) => cache.has(modelId),
+    deleteModelAllInfoInCache: async (modelId) => { deleted.push(modelId); cache.delete(modelId); },
+  };
+  const engine = new WebLLMEngine({ loadLibrary: async () => lib });
+  const controller = new AbortController();
+  const pending = engine.download(getModel('qwen3-1.7b'), { signal: controller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  controller.abort();
+  /* Sem worker os bytes podem continuar: a promise só rejeita depois
+     que o fundo termina e é descartado (a UI já saiu do "baixando"). */
+  const settledEarly = await Promise.race([
+    pending.then(() => true, () => true),
+    new Promise((resolve) => setTimeout(() => resolve(false), 40)),
+  ]);
+  assert.equal(settledEarly, false);
+  release();
+  await assert.rejects(pending, (error) => error.name === 'AbortError'
+    && error.backgroundDownload === true && error.cleanupFailed === false);
+  assert.equal(lateEngine.unloaded, true); // engine tardio descartado
+  assert.deepEqual(deleted, ['Qwen3-1.7B-q4f16_1-MLC']);
+  assert.equal(cache.size, 0); // parcial não fica como instalado
+
+  await engine.download(getModel('qwen3-1.7b')); // retry funciona
+  assert.equal(creates, 2);
+  assert.equal(await engine.isInstalled(getModel('qwen3-1.7b')), true);
+});
+
+test('WebLLMEngine chat sem streaming aborta e interrompe a geração', async () => {
+  let interrupted = false;
+  const { lib } = fakeWebLLM(async () => new Promise(() => {}));
+  const engine = new WebLLMEngine({ loadLibrary: async () => lib });
+  await engine.load(getModel('qwen3-1.7b'));
+  engine.engine.interruptGenerate = () => { interrupted = true; };
+  const controller = new AbortController();
+  const pending = engine.chat(
+    [{ role: 'user', content: 'Responda só: ok' }], [], { signal: controller.signal },
+  );
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(interrupted, true);
 });
 
 /* ---------------- Ollama (fetch fake) ---------------- */

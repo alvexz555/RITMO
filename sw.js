@@ -7,7 +7,7 @@
  * Este arquivo só define o comportamento; ele não se registra sozinho.
  *
  * Anti-versão-presa:
- *   - cache com nome versionado (ritmo-v5): ao publicar mudança no app shell,
+ *   - cache com nome versionado (ritmo-v6): ao publicar mudança no app shell,
  *     subir a versão — o activate apaga os caches antigos;
  *   - skipWaiting() + clients.claim(): a versão nova assume sem esperar
  *     todas as abas fecharem;
@@ -24,7 +24,7 @@
  */
 "use strict";
 
-const CACHE_NAME = "ritmo-v5";
+const CACHE_NAME = "ritmo-v6";
 
 const APP_SHELL = [
   "./",
