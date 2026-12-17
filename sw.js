@@ -7,8 +7,8 @@
  * Este arquivo só define o comportamento; ele não se registra sozinho.
  *
  * Anti-versão-presa:
- *   - cache com nome versionado (ritmo-v1): ao publicar mudança no app shell,
- *     subir a versão (ritmo-v2, ...) — o activate apaga os caches antigos;
+ *   - cache com nome versionado (ritmo-v3): ao publicar mudança no app shell,
+ *     subir a versão (ritmo-v3, ...) — o activate apaga os caches antigos;
  *   - skipWaiting() + clients.claim(): a versão nova assume sem esperar
  *     todas as abas fecharem;
  *   - HTML é network-first: com rede, sempre vem o index.html mais novo.
@@ -22,7 +22,7 @@
  */
 "use strict";
 
-const CACHE_NAME = "ritmo-v1";
+const CACHE_NAME = "ritmo-v3";
 
 const APP_SHELL = [
   "./",

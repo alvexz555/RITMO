@@ -443,21 +443,26 @@
     <div class="page-heading">
       <span class="eyebrow">COMPANHEIRO DE JORNADA</span>
       <h2>Wattson</h2>
-      <p>Um assistente local simples para organizar seu próximo passo.</p>
+      <p>Assistente local: um modelo no seu aparelho, ou o modo básico por regras. Sem API paga, funciona offline após o download.</p>
     </div>
     <div class="card">
       <div class="player-line" style="margin-bottom:15px">
         <div class="avatar">W</div>
-        <div><h3>Wattson</h3><p>Modo local · respostas predefinidas</p></div>
+        <div><h3>Wattson</h3><p id="wattsonModeLabel">Modo básico por regras</p></div>
       </div>
       <div class="chat-log" id="chatLog">
         <div class="bubble bot">Estou por aqui. Qual é a próxima missão que precisamos tirar do papel?</div>
       </div>
-      <form class="chat-form" id="chatForm">
+      <form class="chat-form" id="chatForm" onsubmit="return false">
         <input class="input" id="chatInput" maxlength="500" placeholder="Escreva sua mensagem..." required>
-        <button class="btn btn-primary">Enviar</button>
+        <button type="submit" class="btn btn-primary">Enviar</button>
+        <button type="button" class="btn btn-ghost hidden" id="chatStopBtn">Parar</button>
       </form>
-      <p class="footer-note">Esta versão não está conectada a um modelo de IA remoto.</p>
+      <p class="footer-note">IA 100% local quando um modelo está instalado. A memória da conversa fica só neste aparelho e não entra na sincronização.</p>
+    </div>
+    <div class="card" id="wattsonAiPanel" style="margin-top:15px">
+      <div class="card-head"><h3>Wattson AI</h3><span class="chip">MODO BÁSICO</span></div>
+      <p class="small muted">Carregando compatibilidade do aparelho…</p>
     </div>
   </section>
 

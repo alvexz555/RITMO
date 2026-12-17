@@ -31,6 +31,9 @@ const pageNames={
 function go(page){
   if(!pageNames[page])return;
   toggleMobileNav(false);
+  /* Lembra a tela nesta aba: se a página recarregar (auth, SW, memória
+     do celular), volta pra onde o usuário estava, não pra home. */
+  try{ sessionStorage.setItem("ritmo-last-page", page); }catch(e){}
 
   document.querySelectorAll(".view").forEach(v=>v.classList.remove("active"));
   $("page-"+page).classList.add("active");

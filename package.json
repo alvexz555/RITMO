@@ -1,9 +1,10 @@
 {
-  "description": "Migração estrutural do RITMO — esqueleto src/ai/ atrás de flag desligada. Sem dependências.",
+  "description": "RITMO modular + Wattson AI local (AI_ENABLED=false; opt-in de teste por aparelho). Sem dependências instaladas.",
   "name": "ritmo-migracao",
   "private": true,
   "scripts": {
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "build:single": "node tools/build-single-html.mjs"
   },
   "type": "module"
 }

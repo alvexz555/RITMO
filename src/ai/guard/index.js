@@ -6,8 +6,9 @@
  *   execução: rejeita ferramenta desconhecida, rejeita as proibidas por
  *   design (addXP/addCoins/buyReward/deleteTransaction) e rejeita qualquer
  *   tentativa de escrita direta em xp/coins/saldo via parâmetros.
- *   Também diz se a chamada exige confirmação do usuário e mantém um
- *   log local (em memória) das decisões.
+ *   Também confere o tipo básico dos parâmetros declarados no catálogo
+ *   (string/number/boolean), diz se a chamada exige confirmação do usuário
+ *   e mantém um log local (em memória) das decisões.
  *
  * O que NÃO faz:
  *   Não executa ferramenta, não altera state, não concede XP/saldo,
@@ -98,7 +99,7 @@ export function validateToolCall(call) {
     errors.push(`ferramenta desconhecida: "${name}"`);
   }
 
-  if (params && typeof params === 'object') {
+  if (params && typeof params === 'object' && !Array.isArray(params)) {
     for (const key of findDirectWriteKeys(params)) {
       errors.push(
         `escrita direta proibida: parâmetro "${key}" tenta alterar XP/saldo fora da função oficial`,
@@ -108,6 +109,22 @@ export function validateToolCall(call) {
       for (const required of tool.parameters?.required ?? []) {
         if (params[required] === undefined || params[required] === null || params[required] === '') {
           errors.push(`parâmetro obrigatório ausente: "${required}"`);
+        }
+      }
+      // Type-check básico dos parâmetros declarados, quando presentes.
+      for (const [key, schema] of Object.entries(tool.parameters?.properties ?? {})) {
+        const value = params[key];
+        if (value === undefined || value === null) continue;
+        const expected = schema?.type;
+        if (!['string', 'number', 'boolean'].includes(expected)) continue;
+        const wrongType =
+          typeof value !== expected || (expected === 'number' && !Number.isFinite(value));
+        if (wrongType) {
+          errors.push(
+            `parâmetro "${key}" com tipo errado: esperado ${expected}, recebido ${
+              Array.isArray(value) ? 'array' : typeof value
+            }`,
+          );
         }
       }
     }
