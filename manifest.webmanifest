@@ -1,0 +1,10 @@
+{
+  "name": "RITMO",
+  "short_name": "RITMO",
+  "lang": "pt-BR",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "theme_color": "#0d1017",
+  "background_color": "#0d1017"
+}
