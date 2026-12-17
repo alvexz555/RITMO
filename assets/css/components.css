@@ -1,0 +1,246 @@
+/* RITMO — components.css (4/4 na cascata: themes → base → layout → components)
+   componentes e todo o restante (incl. GG FIT e CONTA E LOGIN). Extraído sem alteração de ritmo-saas/index.html, linhas 80-322.
+   Não reordenar: a ordem dos <link> no index.html reproduz a cascata original. */
+.page-heading{margin:0 0 22px}
+.page-heading .eyebrow{color:var(--lime);font-size:.68rem;letter-spacing:2px;font-weight:800}
+.page-heading h2{font-size:clamp(1.8rem,4vw,2.5rem);letter-spacing:-1.5px;margin:7px 0}
+.page-heading p{color:var(--muted);margin:0;font-size:.9rem}
+.grid{display:grid;gap:15px}
+.grid-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.card{
+  background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--radius);padding:19px;box-shadow:var(--shadow);
+  min-width:0
+}
+.card h3{font-size:1rem;margin:0 0 13px}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.card-head h3{margin:0}
+.muted{color:var(--muted)}
+.small{font-size:.78rem}
+.eyebrow{font-size:.66rem;letter-spacing:1.6px;color:var(--muted);font-weight:800}
+.big{font-size:2rem;font-weight:900;letter-spacing:-1px}
+.accent{color:var(--lime)}
+.cyan{color:var(--cyan)}
+.purple{color:var(--purple)}
+.red{color:var(--red)}
+.gold{color:var(--gold)}
+.progress{height:8px;background:#090d13;border-radius:99px;overflow:hidden;margin-top:10px}
+.progress>span{display:block;height:100%;width:0;background:var(--lime);border-radius:99px;transition:width .3s}
+.progress.cyanbar>span{background:var(--cyan)}
+.progress.purplebar>span{background:var(--purple)}
+.progress.redbar>span{background:var(--red)}
+.btn{
+  border:1px solid var(--line);background:var(--panel2);color:var(--text);
+  padding:10px 14px;border-radius:11px;font-weight:750;font-size:.82rem;
+  transition:.15s
+}
+.btn:hover{filter:brightness(1.15);transform:translateY(-1px)}
+.btn-primary{background:var(--lime);border-color:var(--lime);color:#11170c}
+.btn-danger{color:var(--red);border-color:rgba(255,107,120,.25)}
+.btn-ghost{background:transparent}
+.btn-block{width:100%}
+.btn-small{padding:7px 10px;font-size:.74rem}
+.input,select,textarea{
+  width:100%;background:#0e141d;color:var(--text);
+  border:1px solid var(--line);border-radius:11px;
+  padding:12px;outline:none
+}
+textarea{resize:vertical;min-height:85px}
+label{display:grid;gap:7px;font-size:.78rem;color:#c7ccd5}
+.form{display:grid;gap:13px}
+.form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.hud{
+  display:grid;grid-template-columns:1.35fr 1fr 1fr;gap:14px;margin-bottom:16px
+}
+.player-card{
+  background:linear-gradient(120deg,rgba(184,243,107,.13),rgba(99,216,230,.04)),var(--panel);
+  border-color:rgba(184,243,107,.2)
+}
+.player-line{display:flex;align-items:center;gap:13px}
+.avatar{
+  width:54px;height:54px;display:grid;place-items:center;
+  background:linear-gradient(140deg,var(--lime),var(--cyan));
+  color:#111;font-size:1.5rem;font-weight:950;border-radius:17px
+}
+.player-line h3{margin:0 0 4px}
+.player-line p{margin:0;font-size:.76rem;color:var(--muted)}
+.metric{display:flex;flex-direction:column;justify-content:center}
+.metric .big{margin:6px 0 0}
+.mission-row,.list-row{
+  display:flex;align-items:center;gap:12px;padding:12px 0;
+  border-bottom:1px solid var(--line)
+}
+.mission-row:last-child,.list-row:last-child{border-bottom:0}
+.mission-icon{
+  width:39px;height:39px;display:grid;place-items:center;
+  border-radius:12px;background:var(--panel2);font-size:1.1rem;flex:0 0 auto
+}
+.mission-info{flex:1;min-width:0}
+.mission-info strong{font-size:.86rem;display:block}
+.mission-info small{color:var(--muted);font-size:.72rem}
+.mission-actions{display:flex;gap:6px;align-items:center}
+.done-tag{font-size:.7rem;color:var(--lime)}
+.boss{
+  background:linear-gradient(125deg,rgba(169,139,255,.15),rgba(245,200,106,.05)),var(--panel);
+  border-color:rgba(169,139,255,.2)
+}
+.boss-icon{font-size:2rem}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border-radius:99px;background:var(--panel2);font-size:.68rem;color:var(--muted)}
+.shop-item{display:flex;flex-direction:column;gap:10px}
+.shop-item .shop-icon{font-size:1.8rem}
+.shop-item strong{font-size:.9rem}
+.shop-item p{font-size:.75rem;color:var(--muted);margin:0;flex:1}
+.event-date{min-width:54px;text-align:center;background:var(--panel2);padding:8px;border-radius:10px}
+.event-date b{font-size:1.2rem;display:block}
+.event-date small{color:var(--muted);font-size:.65rem}
+.chat-log{height:310px;overflow:auto;display:flex;flex-direction:column;gap:10px;padding:4px 0 15px}
+.bubble{max-width:85%;padding:11px 13px;border-radius:14px;font-size:.82rem;line-height:1.5}
+.bubble.bot{background:var(--panel2);align-self:flex-start;border-bottom-left-radius:4px}
+.bubble.user{background:rgba(184,243,107,.14);border:1px solid rgba(184,243,107,.2);align-self:flex-end;border-bottom-right-radius:4px}
+.chat-form{display:flex;gap:8px}
+.chat-form input{flex:1;min-width:0}
+.modal{
+  position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:30;
+  display:none;align-items:center;justify-content:center;padding:16px
+}
+.modal.open{display:flex}
+.modal-box{width:min(480px,100%);max-height:90vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:22px}
+.modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+.modal-head h3{margin:0}
+.toast{
+  position:fixed;bottom:25px;left:50%;transform:translate(-50%,20px);
+  background:#e7f8d4;color:#17200e;padding:12px 17px;border-radius:12px;
+  font-size:.82rem;font-weight:800;opacity:0;pointer-events:none;
+  transition:.2s;z-index:60;max-width:90%;text-align:center
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.bottom-nav{display:none}
+.empty{padding:20px;text-align:center;border:1px dashed var(--line);border-radius:12px;color:var(--muted);font-size:.82rem}
+.separator{height:1px;background:var(--line);margin:16px 0}
+.checkbox-line{display:flex;align-items:center;gap:9px}
+.checkbox-line input{accent-color:var(--lime)}
+.review-summary{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.hidden{display:none!important}
+.footer-note{font-size:.7rem;color:#697386;margin-top:18px;text-align:center}
+
+/* =========================================================
+   GG FIT · BIBLIOTECA DE TREINOS
+========================================================= */
+.fit-filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:15px}
+.fit-filters button{
+  border:1px solid var(--line);background:var(--panel);color:var(--muted);
+  padding:9px 13px;border-radius:999px;font-weight:750;font-size:.78rem
+}
+.fit-filters button.active{background:rgba(184,243,107,.12);border-color:var(--lime);color:var(--lime)}
+.fit-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}
+.fit-card{display:flex;flex-direction:column;gap:10px;text-align:left;width:100%;color:var(--text);font:inherit}
+.fit-card .fit-icon{font-size:1.7rem}
+.fit-card strong{font-size:.95rem;line-height:1.3}
+.fit-card p{font-size:.78rem;color:var(--muted);margin:0;flex:1;line-height:1.5}
+.fit-meta{display:flex;gap:6px;flex-wrap:wrap}
+.fit-level-iniciante{color:var(--lime)}
+.fit-level-intermediario{color:var(--gold)}
+.fit-level-avancado{color:var(--red)}
+.fit-safety{
+  border:1px solid rgba(245,200,106,.3);background:rgba(245,200,106,.07);
+  border-radius:12px;padding:11px 13px;font-size:.8rem;line-height:1.5;margin-bottom:15px
+}
+.fit-detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.fit-exercise{
+  display:flex;gap:12px;padding:13px 0;border-bottom:1px solid var(--line)
+}
+.fit-exercise:last-child{border-bottom:0}
+.fit-exercise-num{
+  width:30px;height:30px;flex:0 0 auto;display:grid;place-items:center;
+  border-radius:10px;background:rgba(184,243,107,.12);color:var(--lime);
+  font-weight:900;font-size:.8rem
+}
+.fit-exercise-info{flex:1;min-width:0}
+.fit-exercise-info strong{font-size:.88rem;display:block}
+.fit-exercise-info .fit-dose{color:var(--cyan);font-size:.78rem;font-weight:800;margin:3px 0}
+.fit-exercise-info p{color:var(--muted);font-size:.78rem;line-height:1.5;margin:0}
+@media(max-width:1000px){.fit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){.fit-grid{grid-template-columns:1fr}}
+@media(max-width:1000px){
+  .grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hud{grid-template-columns:1fr 1fr}
+  .player-card{grid-column:span 2}
+}
+@media(max-width:720px){
+  .sidebar{display:none}
+  .main{margin:0;padding:19px 15px 100px}
+  .topbar{margin-bottom:24px}
+  .mobile-menu{display:block}
+  .mobile-nav-sheet.open{display:block}
+  .mobile-nav-backdrop.open{display:block}
+  .grid-3,.grid-2{grid-template-columns:1fr}
+  .grid-4{grid-template-columns:1fr 1fr}
+  .hud{grid-template-columns:1fr 1fr}
+  .player-card{grid-column:span 2}
+  .bottom-nav{
+    display:grid;grid-template-columns:repeat(5,1fr);
+    position:fixed;bottom:0;left:0;right:0;z-index:20;
+    background:rgba(16,21,30,.96);backdrop-filter:blur(16px);
+    border-top:1px solid var(--line);padding:8px 4px calc(8px + env(safe-area-inset-bottom))
+  }
+  .bottom-nav button{
+    background:transparent;border:0;color:var(--muted);
+    display:grid;justify-items:center;gap:3px;font-size:.62rem;padding:5px 0
+  }
+  .bottom-nav button span{font-size:1.15rem}
+  .bottom-nav button.active{color:var(--lime)}
+  .form-row{grid-template-columns:1fr}
+}
+@media(max-width:380px){
+  .grid-4{grid-template-columns:1fr}
+  .mission-actions .btn{padding:7px;font-size:.68rem}
+}
+
+/* =========================================================
+   CONTA E LOGIN (FASE 1 · SUPABASE)
+   Mesmo visual do RITMO: painel escuro, verde-limão, cantos 18px.
+========================================================= */
+.auth-screen{
+  min-height:100vh;display:flex;align-items:center;justify-content:center;
+  padding:24px 16px;background:var(--bg);
+}
+.auth-card{
+  width:min(430px,100%);background:var(--panel);
+  border:1px solid var(--line);border-radius:var(--radius);
+  box-shadow:var(--shadow);padding:28px 24px;
+}
+.auth-card .brand-mark{font-size:1.6rem}
+.auth-card h2{margin:18px 0 4px;font-size:1.25rem}
+.auth-card .auth-subtitle{color:var(--muted);font-size:.85rem;margin:0 0 20px}
+.auth-toggle{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:18px}
+.auth-toggle button{
+  border:1px solid var(--line);background:transparent;color:var(--muted);
+  padding:11px;border-radius:12px;font-weight:800;font-size:.85rem;
+}
+.auth-toggle button.active{background:rgba(184,243,107,.1);border-color:var(--lime);color:var(--lime)}
+.auth-message{
+  display:none;border-radius:12px;padding:11px 13px;font-size:.82rem;
+  margin-bottom:14px;line-height:1.45;
+}
+.auth-message.show{display:block}
+.auth-message.error{background:rgba(255,107,120,.12);color:#ffb3ba;border:1px solid rgba(255,107,120,.35)}
+.auth-message.success{background:rgba(184,243,107,.1);color:var(--lime);border:1px solid rgba(184,243,107,.35)}
+.auth-divider{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:.75rem;margin:16px 0}
+.auth-divider::before,.auth-divider::after{content:"";flex:1;height:1px;background:var(--line)}
+#authGoogle{background:#fff;color:#111;border:1px solid #ddd;font-weight:800;margin-top:2px}
+.auth-link{
+  background:none;border:0;color:var(--muted);font-size:.8rem;
+  text-decoration:underline;padding:4px 0;margin-top:12px;
+}
+.auth-link:hover{color:var(--lime)}
+.auth-note{color:var(--muted);font-size:.75rem;text-align:center;margin:16px 0 0;line-height:1.5}
+.auth-offline{
+  margin-top:16px;padding:11px 13px;border:1px dashed var(--line);
+  border-radius:12px;color:var(--muted);font-size:.78rem;line-height:1.5;
+}
+.account-row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:.88rem}
+.account-row:last-of-type{border-bottom:0}
+.account-row span:first-child{color:var(--muted)}
+.account-row b{font-weight:700;word-break:break-all;text-align:right}

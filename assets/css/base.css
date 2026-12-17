@@ -1,0 +1,15 @@
+/* RITMO — base.css (2/4 na cascata: themes → base → layout → components)
+   reset e elementos base. Extraído sem alteração de ritmo-saas/index.html, linhas 25-36.
+   Não reordenar: a ordem dos <link> no index.html reproduz a cascata original. */
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  min-height:100vh;
+}
+button,input,select,textarea{font:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{
+  outline:2px solid var(--lime);outline-offset:2px
+}

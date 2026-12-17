@@ -1,0 +1,18 @@
+/* RITMO — themes.css (1/4 na cascata: themes → base → layout → components)
+   variáveis do tema (:root). Extraído sem alteração de ritmo-saas/index.html, linhas 10-24.
+   Não reordenar: a ordem dos <link> no index.html reproduz a cascata original. */
+:root{
+  --bg:#0d1017;
+  --panel:#151b26;
+  --panel2:#1c2431;
+  --line:rgba(255,255,255,.085);
+  --text:#f1f2ed;
+  --muted:#929baa;
+  --lime:#b8f36b;
+  --cyan:#63d8e6;
+  --purple:#a98bff;
+  --red:#ff6b78;
+  --gold:#f5c86a;
+  --radius:18px;
+  --shadow:0 12px 40px rgba(0,0,0,.22);
+}

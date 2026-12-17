@@ -1,0 +1,46 @@
+/* RITMO — layout.css (3/4 na cascata: themes → base → layout → components)
+   app, sidebar, topbar, navegação e views. Extraído sem alteração de ritmo-saas/index.html, linhas 37-79.
+   Não reordenar: a ordem dos <link> no index.html reproduz a cascata original. */
+.app{min-height:100vh}
+.sidebar{
+  position:fixed;inset:0 auto 0 0;width:238px;
+  background:#10151e;border-right:1px solid var(--line);
+  padding:25px 15px;display:flex;flex-direction:column;z-index:10
+}
+.brand{padding:4px 12px 28px}
+.brand-mark{font-size:1.35rem;font-weight:950;letter-spacing:-1px}
+.brand-mark span{color:var(--lime)}
+.brand small{display:block;color:var(--muted);font-size:.68rem;letter-spacing:2px;margin-top:5px}
+.nav-label{font-size:.65rem;color:#697386;letter-spacing:1.8px;padding:12px}
+.nav{display:grid;gap:5px}
+.nav button{
+  border:0;background:transparent;color:#aab2c0;
+  padding:12px;border-radius:12px;text-align:left;
+  display:flex;align-items:center;gap:12px;font-size:.88rem
+}
+.nav button:hover,.nav button.active{background:rgba(184,243,107,.1);color:var(--lime)}
+.nav button .ico{width:22px;text-align:center;font-size:1.05rem}
+.sidebar-bottom{margin-top:auto;padding:12px;color:var(--muted);font-size:.75rem}
+.main{margin-left:238px;padding:28px clamp(18px,4vw,52px) 60px;max-width:1600px}
+.topbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:30px}
+.topbar-left{display:flex;align-items:center;gap:12px}
+.topbar h1{font-size:1.1rem;margin:0}
+.topbar p{font-size:.75rem;color:var(--muted);margin:4px 0 0}
+.top-stats{display:flex;gap:8px;flex-wrap:wrap}
+.stat-pill,.pill{
+  border:1px solid var(--line);border-radius:999px;
+  padding:8px 12px;background:var(--panel);font-size:.78rem
+}
+.stat-pill b{color:var(--lime)}
+.mobile-menu{display:none}
+.mobile-nav-backdrop{display:none;position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.55)}
+.mobile-nav-sheet{display:none;position:fixed;top:0;left:0;right:0;z-index:31;background:var(--panel);border-bottom:1px solid var(--line);padding:calc(12px + env(safe-area-inset-top)) 15px 14px;box-shadow:var(--shadow)}
+.mobile-nav-sheet .sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.mobile-nav-sheet .sheet-head strong{font-size:.85rem;letter-spacing:1px}
+.mobile-nav-sheet .sheet-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mobile-nav-sheet .sheet-grid button{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:11px;padding:12px 10px;font-weight:700;font-size:.82rem;display:flex;align-items:center;gap:10px;text-align:left}
+.mobile-nav-sheet .sheet-grid button span{font-size:1.05rem}
+.mobile-nav-sheet .sheet-grid button.active{color:var(--lime);border-color:var(--lime)}
+.view{display:none;animation:appear .2s ease}
+.view.active{display:block}
+@keyframes appear{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
