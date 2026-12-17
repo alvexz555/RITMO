@@ -13,7 +13,7 @@ import {
   compatibleModels,
   isModelCompatible,
 } from '../src/ai/router/model_registry.js';
-import { routeTask } from '../src/ai/router/ai_router.js';
+import { routeTask, bestModelForDevice } from '../src/ai/router/ai_router.js';
 import { detectHardware, classifyHardware } from '../src/ai/router/hardware_detector.js';
 import { planDowngrade } from '../src/ai/router/fallback_manager.js';
 
@@ -342,4 +342,56 @@ test('hardware_detector não pendura com sondas travadas', async () => {
   assert.equal(snapshot.storageAvailableMB, null); // desconhecido, não inventado
   assert.equal(snapshot.battery, null);
   assert.equal(snapshot.ollamaAvailable, false);
+});
+
+test('bestModelForDevice: celular forte pega 1.7B via WebLLM (teto mobile)', () => {
+  const best = bestModelForDevice({
+    webgpu: true, deviceMemoryGB: 8, isMobile: true, online: true,
+  });
+  assert.equal(best.model.id, 'qwen3-1.7b');
+  assert.equal(best.engine, 'webllm');
+});
+
+test('bestModelForDevice: aparelho fraco pega 0.6B', () => {
+  const best = bestModelForDevice({
+    webgpu: true, deviceMemoryGB: 2, isMobile: true, online: true,
+  });
+  assert.equal(best.model.id, 'qwen3-0.6b');
+  assert.equal(best.engine, 'webllm');
+});
+
+test('bestModelForDevice: desktop com Ollama pega 4B via Ollama; sem Ollama, WebLLM', () => {
+  const comOllama = bestModelForDevice({
+    webgpu: true, deviceMemoryGB: 8, isMobile: false,
+    ollamaAvailable: true, online: true,
+  });
+  assert.equal(comOllama.model.id, 'qwen3-4b');
+  assert.equal(comOllama.engine, 'ollama');
+  const semOllama = bestModelForDevice({
+    webgpu: true, deviceMemoryGB: 8, isMobile: false,
+    ollamaAvailable: false, online: true,
+  });
+  assert.equal(semOllama.model.id, 'qwen3-4b');
+  assert.equal(semOllama.engine, 'webllm');
+});
+
+test('bestModelForDevice: sem WebGPU e sem Ollama = nenhum compatível', () => {
+  const desktop = bestModelForDevice({
+    webgpu: false, deviceMemoryGB: 8, isMobile: false,
+    ollamaAvailable: false, online: true,
+  });
+  assert.equal(desktop.model, null);
+  const celular = bestModelForDevice({
+    webgpu: false, deviceMemoryGB: 8, isMobile: true, online: true,
+  });
+  assert.equal(celular.model, null);
+});
+
+test('bestModelForDevice: faixa opcional (8B+) nunca entra no automático', () => {
+  const best = bestModelForDevice({
+    webgpu: true, deviceMemoryGB: 32, isMobile: false,
+    ollamaAvailable: true, online: true,
+  });
+  assert.equal(best.model.id, 'qwen3-4b');
+  assert.ok(!best.compatibleModels.includes('qwen3-8b'));
 });

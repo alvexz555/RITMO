@@ -18,7 +18,7 @@ import { localAnswer, registerChatForm } from './modules/chat.js';
 
 /* Marcador de versão: o HTML (network-first, sempre fresco) confere
    isto pra detectar JS velho servido do cache do SW anterior. */
-window.__RITMO_BUILD = '20261217-wattson-fix2';
+window.__RITMO_BUILD = '20261217-wattson-aprimorar';
 
 runtime.save = save;
 runtime.toast = toast;

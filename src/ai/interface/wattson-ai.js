@@ -16,8 +16,10 @@
 import { buildContext, contextToPrompt } from '../bridge/index.js';
 import { executeToolCall, toolsForModel } from '../tools/executor.js';
 import { detectHardware } from '../router/hardware_detector.js';
-import { routeTask } from '../router/ai_router.js';
-import { MODELS, getModel, compatibleModels } from '../router/model_registry.js';
+import { routeTask, bestModelForDevice } from '../router/ai_router.js';
+import {
+  MODELS, getModel, compatibleModels, viableEngines,
+} from '../router/model_registry.js';
 import { ModelManager } from '../router/model_manager.js';
 import { WebLLMEngine } from '../engine/webllm-engine.js';
 import { OllamaEngine } from '../engine/ollama-engine.js';
@@ -68,8 +70,17 @@ export class WattsonAI {
     this.manager = new ModelManager({
       memory: this.memory,
       engines: this.engines,
-      confirm: this.confirm,
-      onProgress: this.onProgress,
+      /* Trava extra do manager só se injetada de propósito
+         (deps.managerConfirm). A confirmação de FERRAMENTA
+         (this.confirm, trocada pela UI depois) NÃO serve aqui:
+         reaproveitá-la fazia todo download nascer "cancelado"
+         em produção, onde nenhum confirm é injetado. Quem autoriza
+         download é o clique/confirmação da UI via authorized:true. */
+      confirm: deps.managerConfirm ?? null,
+      /* Delegação dinâmica: a UI troca wattson.onProgress depois da
+         criação; capturar a função inicial deixava o progresso do
+         download mudo na tela. */
+      onProgress: (progress) => this.onProgress(progress),
     });
     this.hardware = null;
     this.installed = null; // {modelId, engine, sizeMB, installedAt} | null
@@ -154,21 +165,90 @@ export class WattsonAI {
    * (a UI só passa depois do usuário confirmar vendo o tamanho).
    * Se já houver modelo, faz a substituição segura do ModelManager.
    */
-  async installModel(modelId, { authorized = false, signal } = {}) {
+  async installModel(modelId, { authorized = false, signal, engine, authorizedFreeSpace } = {}) {
     if (!this.enabled) throw new Error('IA desligada neste aparelho: download não permitido.');
     const model = getModel(modelId);
     if (!model) throw new Error(`Modelo desconhecido: ${modelId}`);
     if (!this.compatibleModels().some((m) => m.id === modelId)) {
       throw new Error(`${model.name} não é compatível com este aparelho.`);
     }
-    const result = await this.manager.install(model, {
+    /* Motor escolhido pelo router p/ este aparelho (ex.: Ollama no
+       desktop, WebLLM no celular); inválido/inviável é erro claro,
+       nunca troca silenciosa. */
+    let chosen = model;
+    if (engine && engine !== model.engine) {
+      if (!viableEngines(model, this.hardware ?? {}).includes(engine)) {
+        throw new Error(`Motor ${engine} não é viável para ${model.name} neste aparelho.`);
+      }
+      chosen = { ...model, engine };
+    }
+    const result = await this.manager.install(chosen, {
       authorized,
       hardware: this.hardware,
       signal,
+      authorizedFreeSpace,
     });
     this.installed = await this.manager.getInstalled();
     this.loadedKey = null;
     return result;
+  }
+
+  /**
+   * Melhor modelo padrão p/ este aparelho (botão de um clique).
+   * Sem hardware detectado ainda: model null + detected:false —
+   * a UI mostra "detectando", nunca lista p/ a pessoa escolher.
+   */
+  bestForDevice() {
+    if (!this.hardware) {
+      return { model: null, engine: null, tier: null, detected: false, compatibleModels: [] };
+    }
+    return { ...bestModelForDevice(this.hardware), detected: true };
+  }
+
+  /** Refaz a detecção (botão "tentar de novo" do painel). */
+  async redetect() {
+    this._initPromise = null;
+    this.ready = false;
+    this.hardware = null;
+    return this.init();
+  }
+
+  /**
+   * "Aprimorar a IA para o seu dispositivo": um clique autoriza,
+   * o sistema detecta, escolhe o melhor modelo padrão compatível
+   * e baixa/instala (substituição segura se já houver um menor).
+   * Já tendo o melhor (ou um maior manual): não baixa nada.
+   * Nenhum compatível: retorna ok:false sem forçar — modo básico segue.
+   *
+   * @returns {Promise<object>} resultado do ModelManager ou
+   *   {ok:true, alreadyBest:true} / {ok:false, reason:'sem-modelo-compativel'}
+   */
+  async improveForDevice({ signal, authorizedFreeSpace = false } = {}) {
+    if (!this.enabled) throw new Error('IA desligada neste aparelho: download não permitido.');
+    if (!this.hardware) {
+      // Init já terminou sem hardware (detecção falhou): tenta de
+      // novo de verdade, em vez de reler o resultado velho.
+      await withTimeout(this.ready ? this.redetect() : this.init(), 4000, null);
+    }
+    if (!this.hardware) {
+      throw new Error('Não consegui detectar as capacidades deste aparelho agora. Tente de novo.');
+    }
+    const best = bestModelForDevice(this.hardware);
+    if (!best.model) {
+      return { ok: false, reason: 'sem-modelo-compativel', installed: this.installed };
+    }
+    const installedModel = this.installed ? getModel(this.installed.modelId) : null;
+    if (installedModel && installedModel.paramsB >= best.model.paramsB) {
+      return { ok: true, alreadyBest: true, installed: this.installed, best };
+    }
+    await this.setSelectionMode('auto');
+    const result = await this.installModel(best.model.id, {
+      authorized: true, // o clique no botão É a autorização
+      signal,
+      engine: best.engine,
+      authorizedFreeSpace,
+    });
+    return { ...result, best };
   }
 
   async removeModel({ authorized = false } = {}) {

@@ -356,5 +356,50 @@ export function routeTask(input = {}) {
   );
 }
 
+/**
+ * Melhor modelo PADRÃO para este aparelho — o que o botão
+ * "Aprimorar a IA para o seu dispositivo" baixa num clique, sem a
+ * pessoa escolher nada.
+ *
+ * Política (decisões já aprovadas, não chute novo):
+ *   - celular/web: teto 1.7B (padrão web-celular); aparelho fraco: 0.6B
+ *   - desktop: teto 4B (padrão desktop)
+ *   - faixas 'opcional' (8B/14B/30B-A3B) NUNCA entram no automático:
+ *     só pela seleção manual nas opções avançadas
+ *   - motor: celular = WebLLM; desktop com Ollama acessível = Ollama
+ *     (não ocupa a aba); senão WebLLM se viável
+ *
+ * @param {object} [hardwareInput] retrato de hardware (real ou fake)
+ * @returns {{model: object|null, engine: string|null, tier: string,
+ *   compatibleModels: string[]}} model null = nenhum compatível
+ */
+export function bestModelForDevice(hardwareInput = {}) {
+  const hardware = normalizeHardware(hardwareInput ?? {});
+  const tier = classifyHardware(hardware);
+  const compatible = compatibleModels(hardware)
+    .filter((model) => model.tier !== 'opcional' && !model.tagUnvalidated);
+  const capParamsB = tier === 'fraco' ? 0.6 : hardware.isMobile ? 1.7 : 4;
+  const model =
+    [...compatible].reverse().find((m) => m.paramsB <= capParamsB) ??
+    compatible[0] ??
+    null;
+  if (!model) {
+    return { model: null, engine: null, tier, compatibleModels: [] };
+  }
+  const viable = viableEngines(model, hardware);
+  const engine =
+    !hardware.isMobile && hardware.ollamaAvailable === true && viable.includes('ollama')
+      ? 'ollama'
+      : viable.includes('webllm')
+        ? 'webllm'
+        : (viable[0] ?? model.engine);
+  return {
+    model,
+    engine,
+    tier,
+    compatibleModels: compatible.map((m) => m.id),
+  };
+}
+
 /** Alias curto de routeTask. */
 export const chooseModel = routeTask;

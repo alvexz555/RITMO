@@ -196,3 +196,98 @@ test('memória/IDB pendurado não segura a resposta do modo básico', async () =
   const info = await wattson.memoryInfo();
   assert.equal(info.available, false); // prazo estourado, sem travar
 });
+
+/* --- Botão de um clique: "Aprimorar a IA para o seu dispositivo" --- */
+
+function fakeDownloadEngine() {
+  return {
+    name: 'webllm',
+    downloads: [],
+    deleted: [],
+    async load() {},
+    async unload() {},
+    interrupt() {},
+    capabilities() { return { engine: 'webllm', implemented: true }; },
+    async isInstalled() { return false; },
+    async download(model, { onProgress } = {}) {
+      this.downloads.push(model.id);
+      onProgress?.({ progress: 0.5, text: 'baixando' });
+      onProgress?.({ progress: 1, text: 'pronto' });
+    },
+    async deleteModel(model) { this.deleted.push(model.id); },
+    async chat() { return { content: 'ok', toolCalls: [] }; },
+  };
+}
+
+async function wattsonParaAprimorar({ installedId = null, hw = hardware, enabled = true } = {}) {
+  const memory = fakeMemory();
+  if (installedId) {
+    await memory.setMeta('installedModel', {
+      modelId: installedId, engine: 'webllm', sizeMB: 400, installedAt: '2026-12-17',
+    });
+  }
+  const engine = fakeDownloadEngine();
+  const progress = [];
+  // Sem confirm injetado de propósito: é o caminho de produção
+  // (createWattson), onde o download já nasceu "cancelado" um dia.
+  const wattson = new WattsonAI({
+    enabled,
+    getState: () => ({}),
+    answerFn: () => 'resposta das regras',
+    engines: {
+      webllm: engine,
+      ollama: fakeDownloadEngine(),
+      regras: new RulesEngine(() => 'resposta das regras'),
+    },
+    memory,
+    onProgress: (p) => progress.push(p),
+  });
+  await wattson.init();
+  wattson.hardware = hw;
+  return { wattson, memory, engine, progress };
+}
+
+test('improveForDevice: um clique baixa o melhor modelo do aparelho', async () => {
+  const { wattson, engine, progress } = await wattsonParaAprimorar();
+  const result = await wattson.improveForDevice();
+  assert.equal(result.ok, true);
+  assert.equal(result.best.model.id, 'qwen3-1.7b'); // celular forte: teto mobile
+  assert.deepEqual(engine.downloads, ['qwen3-1.7b']);
+  assert.equal(wattson.status().installed.modelId, 'qwen3-1.7b');
+  assert.equal(wattson.status().basicMode, false);
+  assert.ok(progress.some((p) => p.progress === 1)); // progresso chegou à UI
+});
+
+test('improveForDevice: já tendo o melhor, não baixa nada', async () => {
+  const { wattson, engine } = await wattsonParaAprimorar({ installedId: 'qwen3-1.7b' });
+  const result = await wattson.improveForDevice();
+  assert.equal(result.ok, true);
+  assert.equal(result.alreadyBest, true);
+  assert.deepEqual(engine.downloads, []);
+});
+
+test('improveForDevice: modelo menor instalado é substituído com segurança', async () => {
+  const { wattson, engine } = await wattsonParaAprimorar({ installedId: 'qwen3-0.6b' });
+  const result = await wattson.improveForDevice();
+  assert.equal(result.ok, true);
+  assert.deepEqual(engine.downloads, ['qwen3-1.7b']);
+  assert.deepEqual(engine.deleted, ['qwen3-0.6b']); // antigo só sai após validar
+  assert.equal(wattson.status().installed.modelId, 'qwen3-1.7b');
+});
+
+test('improveForDevice: aparelho incompatível não força download', async () => {
+  const { wattson, engine } = await wattsonParaAprimorar({
+    hw: { webgpu: false, deviceMemoryGB: 8, isMobile: true, online: true },
+  });
+  const result = await wattson.improveForDevice();
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'sem-modelo-compativel');
+  assert.deepEqual(engine.downloads, []);
+  assert.equal(wattson.status().basicMode, true);
+});
+
+test('improveForDevice: IA desligada não baixa nem pelo botão', async () => {
+  const { wattson, engine } = await wattsonParaAprimorar({ enabled: false });
+  await assert.rejects(() => wattson.improveForDevice(), /desligada/);
+  assert.deepEqual(engine.downloads, []);
+});
