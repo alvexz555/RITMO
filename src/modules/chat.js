@@ -1,12 +1,7 @@
-/* RITMO · assistente local atual (regex). É o fallback sem IA do plano
-   Wattson AI; a camada src/ai/ nasce atrás de flag desligada. */
-import { $ } from '../utils/index.js';
-import { state, runtime } from '../core/context.js';
-import { save } from '../storage/state.js';
-
-/* =========================================================
-   WATTSON LOCAL
-========================================================= */
+/* RITMO · assistente local por regras (modo básico do Wattson).
+   É o piso garantido: sem modelo instalado, sem WebGPU ou com a IA
+   desligada, o Wattson responde por aqui — offline e sem download.
+   O envio do chat é tratado por src/ai/interface/ui.js. */
 
 function localAnswer(message){
   const m=message.toLowerCase();
@@ -31,20 +26,5 @@ function localAnswer(message){
 
   return "Vamos transformar isso em uma próxima ação concreta. O que precisa estar concluído primeiro?";
 }
-
-$("chatForm").addEventListener("submit",e=>{
-  e.preventDefault();
-  const input=$("chatInput");
-  const message=input.value.trim();
-  if(!message)return;
-
-  state.chat.push(
-    {role:"user",text:message},
-    {role:"bot",text:localAnswer(message)}
-  );
-  state.chat=state.chat.slice(-50);
-  input.value="";
-  save();runtime.renderChat();
-});
 
 export { localAnswer };

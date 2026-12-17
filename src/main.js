@@ -14,7 +14,10 @@ import { go, toggleMobileNav, confirm, closeModal, renderAll, renderMissions,
   addSettings } from './core/ui.js';
 import { queueCloudSave, bootAuth, handleLogout, setupAuthUI, showAuthScreen,
   supabaseConfigured, syncStateToCloud, getCurrentUser } from './services/supabase.js';
-import { initAI } from './ai/index.js';
+import { createWattson } from './ai/index.js';
+import { initWattsonUI } from './ai/interface/ui.js';
+import { createAppHandlers } from './ai/interface/app-handlers.js';
+import { localAnswer } from './modules/chat.js';
 
 runtime.save = save;
 runtime.toast = toast;
@@ -41,7 +44,15 @@ Object.assign(window, {
 });
 
 setupAuthUI();
-initAI(); // flag desligada nesta etapa: não faz nada
+/* Wattson AI: AI_ENABLED=false em produção — nasce em modo básico por
+   regras, sem baixar/carregar modelo. Opt-in de teste é explícito no
+   painel. Ferramentas só via Guard + confirmação + função oficial. */
+const wattson = createWattson({
+  getState: () => state,
+  handlers: createAppHandlers(),
+  answerFn: localAnswer,
+});
+initWattsonUI(wattson);
 
 /* =========================================================
    INICIALIZAÇÃO
@@ -77,9 +88,10 @@ window.RITMO={
   go,
   getUser:()=>getCurrentUser(),
   logout:handleLogout,
-  syncToCloud:syncStateToCloud
+  syncToCloud:syncStateToCloud,
+  wattson
 };
 // PWA (M5): registra o service worker do app shell, se disponível.
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && document.querySelector('script[type="module"]')) { // build HTML único não tem sw.js
   navigator.serviceWorker.register("./sw.js").catch(()=>{});
 }
