@@ -324,3 +324,22 @@ test('fallback_manager planeja downgrade preservando a conversa', () => {
   assert.equal(plan.to, 'qwen3-1.7b');
   assert.equal(plan.preserveConversation, true);
 });
+
+test('hardware_detector não pendura com sondas travadas', async () => {
+  const hang = () => new Promise(() => {});
+  const env = {
+    navigator: {
+      gpu: {}, deviceMemory: 8, hardwareConcurrency: 8,
+      userAgent: 'Mozilla/5.0 (Linux; Android 14) Mobile',
+      onLine: true,
+      storage: { estimate: hang, persisted: hang },
+      getBattery: hang,
+    },
+  };
+  const t0 = Date.now();
+  const snapshot = await detectHardware(env, { checkOllama: true, fetchFn: hang });
+  assert.ok(Date.now() - t0 < 3000, `demorou ${Date.now() - t0}ms`);
+  assert.equal(snapshot.storageAvailableMB, null); // desconhecido, não inventado
+  assert.equal(snapshot.battery, null);
+  assert.equal(snapshot.ollamaAvailable, false);
+});

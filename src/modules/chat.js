@@ -8,7 +8,9 @@ import { state, runtime } from '../core/context.js';
 import { save } from '../storage/state.js';
 
 function localAnswer(message){
-  const m=message.toLowerCase();
+  const m=String(message ?? '').trim().toLowerCase();
+  if(!m) return "Estou por aqui. Qual é a próxima missão que precisamos tirar do papel?";
+
 
   if(/cansad|exaust|sem energia|sono/.test(m))
     return "Reduza o tamanho da missão. Faça a versão mínima e preserve a constância. Um dia difícil não precisa virar uma dívida.";
@@ -27,6 +29,9 @@ function localAnswer(message){
 
   if(/vida|hp|dano|disciplina/.test(m))
     return "Sua vida é calculada na revisão diária. O modo disciplinado é opcional. XP não é removido por missões pendentes.";
+
+if(/^(oi+|olá|ola|eae+|eai|hey|opa|salve|bom dia|boa tarde|boa noite)\b/.test(m))
+    return "Eae! Estou por aqui no modo básico. Qual é a próxima missão que precisamos tirar do papel?";
 
   return "Vamos transformar isso em uma próxima ação concreta. O que precisa estar concluído primeiro?";
 }
@@ -75,6 +80,28 @@ export function registerChatForm(sendFn, onDone) {
     const stopBtn = $('chatStopBtn');
     stopBtn?.classList.remove('hidden');
     let streamed = '';
+    let settled = false;
+    /* Watchdog: nenhuma espera pode virar silêncio nem travar os
+       próximos envios. Se nada voltar em 20s (init/IDB/modelo
+       pendurado no aparelho), responde pelo modo básico e ignora
+       uma resposta tardia duplicada. */
+    const watchdog = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const finalText = localAnswer(message)
+        + '\n(modo básico por regras — a IA demorou para responder)';
+      try {
+        state.chat.push({ role: 'bot', text: finalText });
+        state.chat = state.chat.slice(-50);
+        save(); runtime.renderChat();
+      } catch {
+        bubble.textContent = finalText;
+        if (log) log.scrollTop = log.scrollHeight;
+      }
+      chatGenerating = false;
+      stopBtn?.classList.add('hidden');
+      try { onDone?.(); } catch { /* painel é cosmético aqui */ }
+    }, 20000);
     try {
       const reply = await sendFn(message, {
         onToken: (token) => {
@@ -83,6 +110,8 @@ export function registerChatForm(sendFn, onDone) {
           if (log) log.scrollTop = log.scrollHeight;
         },
       });
+      if (settled) return; // watchdog já respondeu; nada de duplicar
+      settled = true;
       const suffix = reply.mode === 'regras'
         ? '\n(modo básico por regras)'
         : reply.mode === 'interrompido' ? '\n(interrompido)' : '';
@@ -91,10 +120,13 @@ export function registerChatForm(sendFn, onDone) {
       state.chat = state.chat.slice(-50);
       save(); runtime.renderChat();
     } catch (error) {
+      if (settled) return;
+      settled = true;
       console.error('RITMO: Wattson não respondeu:', error);
       bubble.textContent = `Não consegui responder agora (${error.message}). Tenta de novo?`;
       if (log) log.scrollTop = log.scrollHeight;
     } finally {
+      clearTimeout(watchdog);
       chatGenerating = false;
       stopBtn?.classList.add('hidden');
       try { onDone?.(); } catch { /* painel é cosmético aqui */ }

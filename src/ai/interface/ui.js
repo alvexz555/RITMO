@@ -193,6 +193,20 @@ export function initWattsonUI(wattson) {
 
   $('chatStopBtn')?.addEventListener('click', () => wattson.interrupt());
 
-  wattson.init().then(render).catch(render);
-  return { render };
+  /* Painel nunca fica preso em "Carregando compatibilidade…": se a
+     init demorar/falhar, renderiza o estado atual (modo básico) em
+     até 3s; quando a init terminar, renderiza de novo completo. */
+  const renderSafe = () => Promise.resolve(render()).catch((error) => {
+    console.error('RITMO: painel do Wattson AI falhou:', error);
+    panel.innerHTML = '<div class="card-head"><h3>Wattson AI</h3>'
+      + '<span class="chip">MODO BÁSICO</span></div>'
+      + '<p class="small muted">Não consegui verificar a compatibilidade '
+      + 'deste aparelho agora; o Wattson responde pelo modo básico por regras.</p>';
+  });
+  Promise.race([
+    wattson.init(),
+    new Promise((resolve) => setTimeout(resolve, 3000)),
+  ]).then(renderSafe, renderSafe);
+  wattson.init().then(renderSafe, renderSafe);
+  return { render: renderSafe };
 }

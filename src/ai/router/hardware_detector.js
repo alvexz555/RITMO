@@ -21,6 +21,16 @@ const numberOrNull = (value) =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 const boolOrNull = (value) => (typeof value === 'boolean' ? value : null);
 
+/* Nenhuma sonda pode pendurar a detecção (e, por tabela, o painel e o
+   chat): storage.estimate/getBattery/fetch pra localhost já travaram
+   em aparelho real. Estourou o prazo = desconhecido (null), nunca espera. */
+function withTimeout(promise, ms) {
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((resolve) => setTimeout(() => resolve(undefined), ms)),
+  ]);
+}
+
 /**
  * Normaliza um retrato de hardware (real ou fake de teste) num formato único.
  * Campos desconhecidos viram null (webgpu/online/ollamaAvailable/
@@ -83,10 +93,11 @@ async function probeOllama(fetchFn, ollamaUrl) {
     ? setTimeout(() => controller.abort(), 1500)
     : null;
   try {
-    const response = await fetchFn(`${base}/api/tags`, {
+    const response = await withTimeout(fetchFn(`${base}/api/tags`, {
       method: 'GET',
       signal: controller?.signal,
-    });
+    }), 1800);
+    if (response === undefined) return false; // pendurou: indisponível
     return response?.ok === true;
   } catch {
     return false; // sondou e não respondeu: indisponível, não "desconhecido"
@@ -108,6 +119,10 @@ async function probeOllama(fetchFn, ollamaUrl) {
 export async function detectHardware(env = globalThis, options = {}) {
   const nav = env?.navigator ?? null;
   const raw = {};
+  // Sonda do Ollama em paralelo com as demais: prazos não somam.
+  const ollamaPromise = options?.checkOllama
+    ? probeOllama(options.fetchFn ?? env?.fetch ?? globalThis.fetch, options.ollamaUrl)
+    : Promise.resolve(null);
 
   if (nav) {
     // navigator presente sem gpu = navegador sem WebGPU (conhecido);
@@ -133,53 +148,36 @@ export async function detectHardware(env = globalThis, options = {}) {
       raw.isPWA = false;
     }
 
-    try {
-      if (typeof nav.storage?.estimate === 'function') {
-        const estimate = await nav.storage.estimate();
-        if (numberOrNull(estimate?.usage) != null) {
-          raw.storageUsageMB = Math.round(estimate.usage / (1024 * 1024));
-        }
-        if (numberOrNull(estimate?.quota) != null) {
-          const used = numberOrNull(estimate.usage) ?? 0;
-          raw.storageAvailableMB = Math.max(
-            0,
-            Math.round((estimate.quota - used) / (1024 * 1024)),
-          );
-        }
-      }
-    } catch {
-      // estimativa é opcional; nunca quebra a detecção
+    // Sondas assíncronas em paralelo, cada uma com prazo: o total da
+    // detecção fica limitado mesmo se o aparelho pendurar numa delas.
+    const [estimate, persisted, battery] = await Promise.all([
+      typeof nav.storage?.estimate === 'function'
+        ? withTimeout(Promise.resolve().then(() => nav.storage.estimate()).catch(() => undefined), 800)
+        : undefined,
+      typeof nav.storage?.persisted === 'function'
+        ? withTimeout(Promise.resolve().then(() => nav.storage.persisted()).catch(() => undefined), 800)
+        : undefined,
+      typeof nav.getBattery === 'function'
+        ? withTimeout(Promise.resolve().then(() => nav.getBattery()).catch(() => undefined), 800)
+        : undefined,
+    ]);
+    if (numberOrNull(estimate?.usage) != null) {
+      raw.storageUsageMB = Math.round(estimate.usage / (1024 * 1024));
     }
-
-    try {
-      if (typeof nav.storage?.persisted === 'function') {
-        raw.storagePersisted = boolOrNull(await nav.storage.persisted());
-      }
-    } catch {
-      raw.storagePersisted = null;
+    if (numberOrNull(estimate?.quota) != null) {
+      const used = numberOrNull(estimate.usage) ?? 0;
+      raw.storageAvailableMB = Math.max(
+        0,
+        Math.round((estimate.quota - used) / (1024 * 1024)),
+      );
     }
-
-    try {
-      if (typeof nav.getBattery === 'function') {
-        const battery = await nav.getBattery();
-        if (numberOrNull(battery?.level) != null) {
-          raw.battery = {
-            level: battery.level,
-            charging: boolOrNull(battery.charging),
-          };
-        }
-      }
-    } catch {
-      raw.battery = null; // getBattery nem existe em vários navegadores
-    }
+    raw.storagePersisted = boolOrNull(persisted);
+    raw.battery = numberOrNull(battery?.level) != null
+      ? { level: battery.level, charging: boolOrNull(battery.charging) }
+      : null;
   }
 
-  raw.ollamaAvailable = options?.checkOllama
-    ? await probeOllama(
-        options.fetchFn ?? env?.fetch ?? globalThis.fetch,
-        options.ollamaUrl,
-      )
-    : null;
+  raw.ollamaAvailable = await ollamaPromise;
 
   const snapshot = normalizeHardware(raw);
   return { ...snapshot, tier: classifyHardware(snapshot) };

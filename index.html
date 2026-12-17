@@ -517,5 +517,31 @@
 </div>
 
 <script type="module" src="src/main.js"></script>
+<script>
+/* Autocura da atualização: HTML vem network-first (fresco), mas o SW
+   anterior servia JS cache-first — página nova com JS velho já deixou
+   o chat sem handler e o painel preso em "Carregando…" no POCO. Se o
+   marcador do main.js não bater, força update do SW e recarrega UMA
+   vez (trava anti-loop na aba). */
+(function () {
+  var EXPECTED = '20261217-wattson-fix2';
+  window.addEventListener('load', function () {
+    setTimeout(function () {
+      if (window.__RITMO_BUILD === EXPECTED) return;
+      try {
+        if (sessionStorage.getItem('ritmo-stale-reload')) return;
+        sessionStorage.setItem('ritmo-stale-reload', '1');
+      } catch (e) { /* segue sem trava */ }
+      var reload = function () { location.reload(); };
+      if (!('serviceWorker' in navigator)) { reload(); return; }
+      navigator.serviceWorker.getRegistration()
+        .then(function (reg) { return reg ? reg.update() : null; })
+        .then(function () { setTimeout(reload, 1200); })
+        .catch(reload);
+      setTimeout(reload, 5000); // teto: nunca fica preso esperando SW
+    }, 1500);
+  });
+})();
+</script>
 </body>
 </html>

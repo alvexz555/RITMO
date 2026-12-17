@@ -174,3 +174,25 @@ test('apagar memória não desinstala o modelo nem apaga progresso', async () =>
   assert.equal(memory.history.length, 0);
   assert.equal(wattson.status().installed.modelId, 'qwen3-1.7b');
 });
+
+test('memória/IDB pendurado não segura a resposta do modo básico', async () => {
+  const hang = () => new Promise(() => {});
+  const wattson = new WattsonAI({
+    enabled: true,
+    getState: () => ({}),
+    answerFn: () => 'resposta das regras',
+    engines: { regras: new RulesEngine(() => 'resposta das regras') },
+    memory: {
+      appendHistory: hang, listHistory: hang, clearMemory: hang,
+      getPref: hang, setPref: hang, getMeta: hang, setMeta: hang,
+      deleteMeta: hang, memoryStats: hang,
+    },
+  });
+  const t0 = Date.now();
+  const reply = await wattson.chat('Eaee'); // sem init prévia, IDB travado
+  assert.equal(reply.mode, 'regras');
+  assert.equal(reply.content, 'resposta das regras');
+  assert.ok(Date.now() - t0 < 4000, `demorou ${Date.now() - t0}ms`);
+  const info = await wattson.memoryInfo();
+  assert.equal(info.available, false); // prazo estourado, sem travar
+});

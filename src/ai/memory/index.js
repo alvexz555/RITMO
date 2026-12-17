@@ -88,6 +88,17 @@ export function createMemory(options = {}) {
     if (connections.has(dbName)) return connections.get(dbName);
     const promise = new Promise((resolve, reject) => {
       const request = backend.open(dbName, MEMORY_DB_VERSION);
+      /* IDB pode pendurar sem erro nem bloqueio (outra aba/versão,
+         aparelho sob pressão): sem prazo, init/painel/chat esperavam
+         pra sempre. Estourou = erro claro e a próxima chamada tenta
+         abrir de novo (a conexão não fica envenenada no cache). */
+      const timer = setTimeout(() => {
+        connections.delete(dbName);
+        reject(new Error('AI Memory: abertura do IndexedDB demorou demais neste aparelho'));
+      }, 2500);
+      const settle = (fn) => (value) => { clearTimeout(timer); fn(value); };
+      const resolveOnce = settle(resolve);
+      const rejectOnce = settle(reject);
       request.onupgradeneeded = () => {
         const db = request.result;
         // v1 -> v2: cria só as stores que faltam; history existente fica intacto.
@@ -97,14 +108,14 @@ export function createMemory(options = {}) {
           }
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => resolveOnce(request.result);
       request.onerror = () => {
         connections.delete(dbName);
-        reject(request.error ?? new Error('AI Memory: falha ao abrir o IndexedDB'));
+        rejectOnce(request.error ?? new Error('AI Memory: falha ao abrir o IndexedDB'));
       };
       request.onblocked = () => {
         connections.delete(dbName);
-        reject(new Error('AI Memory: abertura do IndexedDB bloqueada por outra aba/versão'));
+        rejectOnce(new Error('AI Memory: abertura do IndexedDB bloqueada por outra aba/versão'));
       };
     });
     connections.set(dbName, promise);

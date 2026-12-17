@@ -16,6 +16,10 @@ import { queueCloudSave, bootAuth, handleLogout, setupAuthUI, showAuthScreen,
   supabaseConfigured, syncStateToCloud, getCurrentUser } from './services/supabase.js';
 import { localAnswer, registerChatForm } from './modules/chat.js';
 
+/* Marcador de versão: o HTML (network-first, sempre fresco) confere
+   isto pra detectar JS velho servido do cache do SW anterior. */
+window.__RITMO_BUILD = '20261217-wattson-fix2';
+
 runtime.save = save;
 runtime.toast = toast;
 runtime.renderAll = renderAll;
@@ -48,9 +52,17 @@ setupAuthUI();
 let wattson = null;
 let wattsonUI = null;
 registerChatForm(
-  async (message, opts) => (wattson
-    ? wattson.chat(message, opts)
-    : { content: localAnswer(message), mode: 'regras' }),
+  async (message, opts) => {
+    /* Modo básico responde NA HORA pelas regras, sem esperar init,
+       detecção de hardware ou IndexedDB da IA: no POCO, delegar pro
+       Wattson ainda inicializando (painel em "Carregando
+       compatibilidade…") deixava a bolha em "…" pra sempre quando
+       qualquer sonda/IDB pendurava. Só delega com modelo instalado
+       e IA pronta — aí sim o caminho de modelo é o escolhido. */
+    const basic = !wattson || !wattson.ready || wattson.status().basicMode;
+    if (basic) return { content: localAnswer(message), mode: 'regras' };
+    return wattson.chat(message, opts);
+  },
   () => wattsonUI?.render(),
 );
 /* Wattson AI: AI_ENABLED=false em produção — nasce em modo básico por
@@ -129,5 +141,22 @@ window.RITMO={
 };
 // PWA (M5): registra o service worker do app shell, se disponível.
 if ("serviceWorker" in navigator && document.querySelector('script[type="module"]')) { // build HTML único não tem sw.js
-  navigator.serviceWorker.register("./sw.js").catch(()=>{});
+  /* updateViaCache none + update(): sem isso o navegador pode demorar
+     a perceber SW novo (cache HTTP/throttle) e a aba segue com JS da
+     versão anterior. SW novo ativa e limpa o cache velho. */
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    /* SW novo assumiu com a aba aberta em JS velho: recarrega UMA vez
+       pra HTML+JS ficarem coerentes (progresso/tela são restaurados
+       no boot). Primeira instalação não recarrega ninguém. */
+    if (!hadController) return;
+    try {
+      if (sessionStorage.getItem("ritmo-sw-reloaded")) return;
+      sessionStorage.setItem("ritmo-sw-reloaded", "1");
+    } catch (e) { /* sem sessionStorage, recarrega mesmo assim */ }
+    location.reload();
+  });
+  navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+    .then((reg) => reg.update())
+    .catch(()=>{});
 }

@@ -24,6 +24,15 @@ import { OllamaEngine } from '../engine/ollama-engine.js';
 import { RulesEngine } from '../engine/rules-engine.js';
 import * as memoryModule from '../memory/index.js';
 
+/* Prazo pra qualquer espera auxiliar (init, memória): estourou,
+   segue sem ela — conversa nunca espera sonda/IDB pendurado. */
+function withTimeout(promise, ms, fallback) {
+  return Promise.race([
+    Promise.resolve(promise).catch(() => fallback),
+    new Promise((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
 const SYSTEM_PROMPT = [
   'Você é o Wattson, assistente local do RITMO. Responda em português, direto e útil.',
   'Use as ferramentas quando precisar consultar ou agir no RITMO; nunca invente dados do usuário.',
@@ -73,21 +82,27 @@ export class WattsonAI {
     this.ready = false;
   }
 
-  /** Detecta hardware, lê preferências e o modelo instalado. Não baixa nada. */
-  async init() {
-    this.hardware = await detectHardware(globalThis, {
-      checkOllama: this.enabled,
-    }).catch(() => null);
-    try {
-      this.mode = (await this.memory.getPref('selectionMode', 'auto')) || 'auto';
-      this.manualModelId = await this.memory.getPref('manualModelId', null);
-      this.installed = await this.manager.getInstalled();
-    } catch {
-      // Sem IndexedDB (ex.: Node): segue sem memória persistente, sem fingir.
-      this.installed = null;
+  /** Detecta hardware, lê preferências e o modelo instalado. Não baixa nada.
+      Chamadas concorrentes (painel + chat) compartilham a MESMA init. */
+  init() {
+    if (!this._initPromise) {
+      this._initPromise = (async () => {
+        const [hardware, mode, manualModelId, installed] = await Promise.all([
+          detectHardware(globalThis, { checkOllama: this.enabled }).catch(() => null),
+          withTimeout(this.memory.getPref('selectionMode', 'auto'), 2500, 'auto'),
+          withTimeout(this.memory.getPref('manualModelId', null), 2500, null),
+          withTimeout(this.manager.getInstalled(), 2500, null),
+        ]);
+        this.hardware = hardware;
+        this.mode = mode || 'auto';
+        this.manualModelId = manualModelId;
+        // Sem IndexedDB (ex.: Node): segue sem memória persistente, sem fingir.
+        this.installed = installed ?? null;
+        this.ready = true;
+        return this.status();
+      })();
     }
-    this.ready = true;
-    return this.status();
+    return this._initPromise;
   }
 
   /** Estado atual p/ UI: mecanismo, modelo, modo, hardware, armazenamento. */
@@ -196,7 +211,7 @@ export class WattsonAI {
 
   async #historyMessages(limit = 12) {
     try {
-      const history = await this.memory.listHistory(limit);
+      const history = await withTimeout(this.memory.listHistory(limit), 800, []);
       return history.map((h) => ({
         role: h.role === 'bot' || h.role === 'assistant' ? 'assistant' : 'user',
         content: h.content,
@@ -206,8 +221,12 @@ export class WattsonAI {
     }
   }
 
-  async #saveHistory(role, content) {
-    try { await this.memory.appendHistory({ role, content }); } catch { /* sem IDB */ }
+  #saveHistory(role, content) {
+    /* Nunca aguardado no caminho da resposta: IDB pendurado não pode
+       segurar a bolha. Falhou, a conversa do app (state.chat) já tem. */
+    try {
+      Promise.resolve(this.memory.appendHistory({ role, content })).catch(() => {});
+    } catch { /* sem IDB */ }
   }
 
   /**
@@ -222,8 +241,11 @@ export class WattsonAI {
   async chat(text, { onToken, signal } = {}) {
     const message = String(text ?? '').trim();
     if (!message) throw new Error('Mensagem vazia.');
-    if (!this.ready) await this.init();
-    await this.#saveHistory('user', message);
+    /* Init ainda rodando: espera no máximo 1,2s pra saber se há modelo.
+       Não ficou pronta, responde pelo modo básico AGORA — nunca deixa
+       a mensagem numa espera sem prazo (bug do POCO). */
+    if (!this.ready) await withTimeout(this.init(), 1200, null);
+    this.#saveHistory('user', message);
 
     const route = this.recommend(message);
     const useModel = this.enabled && this.installed && route.model;
@@ -232,7 +254,7 @@ export class WattsonAI {
       const reply = await this.engines.regras.chat(
         [{ role: 'user', content: message }], [], { onToken },
       );
-      await this.#saveHistory('assistant', reply.content);
+      this.#saveHistory('assistant', reply.content);
       return {
         content: reply.content, mode: 'regras', engine: 'regras',
         modelId: null, toolResults: [], route,
@@ -278,7 +300,7 @@ export class WattsonAI {
       }
 
       const content = reply.content || 'Pronto.';
-      await this.#saveHistory('assistant', content);
+      this.#saveHistory('assistant', content);
       return {
         content,
         mode: route.level === 2 ? 'fallback' : 'modelo',
@@ -298,7 +320,7 @@ export class WattsonAI {
       const reply = await this.engines.regras.chat(
         [{ role: 'user', content: message }], [], { onToken },
       );
-      await this.#saveHistory('assistant', reply.content);
+      this.#saveHistory('assistant', reply.content);
       return {
         content: reply.content, mode: 'regras', engine: 'regras',
         modelId: null, toolResults: [], route,
@@ -311,13 +333,12 @@ export class WattsonAI {
 
   /** Memória local da IA (histórico/preferências) — nunca toca no progresso. */
   async memoryInfo() {
-    try {
+    const info = await withTimeout((async () => {
       const stats = await this.memory.memoryStats();
       const history = await this.memory.listHistory(50);
       return { available: true, ...stats, history };
-    } catch {
-      return { available: false, historyCount: 0, approxBytes: 0, history: [] };
-    }
+    })(), 2000, null);
+    return info ?? { available: false, historyCount: 0, approxBytes: 0, history: [] };
   }
 
   async clearMemory() {

@@ -7,22 +7,24 @@
  * Este arquivo só define o comportamento; ele não se registra sozinho.
  *
  * Anti-versão-presa:
- *   - cache com nome versionado (ritmo-v3): ao publicar mudança no app shell,
- *     subir a versão (ritmo-v3, ...) — o activate apaga os caches antigos;
+ *   - cache com nome versionado (ritmo-v4): ao publicar mudança no app shell,
+ *     subir a versão — o activate apaga os caches antigos;
  *   - skipWaiting() + clients.claim(): a versão nova assume sem esperar
  *     todas as abas fecharem;
  *   - HTML é network-first: com rede, sempre vem o index.html mais novo.
  *
  * Estratégias:
- *   - navegação/HTML: network-first, fallback pro cache (offline);
- *   - assets do próprio domínio (CSS/JS/ícones/imagens/manifest):
- *     cache-first, preenchendo o cache no primeiro acesso;
+ *   - navegação/HTML e assets do próprio domínio (CSS/JS/...):
+ *     NETWORK-FIRST, fallback pro cache (offline). Cache-first aqui
+ *     já serviu JS da versão anterior com HTML novo (painel do
+ *     Wattson preso em "Carregando…" e chat sem handler no POCO):
+ *     HTML e JS precisam vir da mesma versão quando há rede;
  *   - resto (outra origem, ex.: CDN e API do Supabase, e métodos != GET):
  *     direto pra rede, sem cache — dado de conta nunca fica no SW.
  */
 "use strict";
 
-const CACHE_NAME = "ritmo-v3";
+const CACHE_NAME = "ritmo-v4";
 
 const APP_SHELL = [
   "./",
@@ -46,13 +48,16 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((names) => Promise.all(
-        names.filter((name) => name !== CACHE_NAME).map((name) => caches.delete(name))
-      ))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    await Promise.all(
+      names.filter((name) => name !== CACHE_NAME).map((name) => caches.delete(name))
+    );
+    await self.clients.claim();
+    /* Aba aberta com JS da versão anterior: quem recarrega uma vez é
+       o main.js novo ao ouvir controllerchange (client.navigate aqui
+       no activate congela a página em Chromium real — testado). */
+  })());
 });
 
 self.addEventListener("fetch", (event) => {
@@ -80,17 +85,18 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Cache-first pros assets do app shell e demais arquivos do domínio.
+  // Network-first pros assets do domínio: com rede, JS/CSS sempre da
+  // versão publicada (coerentes com o HTML); sem rede, cache offline.
   event.respondWith(
-    caches.match(request, { ignoreSearch: true }).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
+    fetch(request)
+      .then((response) => {
         if (response.ok) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
         }
         return response;
-      });
-    })
+      })
+      .catch(() => caches.match(request, { ignoreSearch: true })
+        .then((cached) => cached || Response.error()))
   );
 });
