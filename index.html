@@ -453,9 +453,9 @@
       <div class="chat-log" id="chatLog">
         <div class="bubble bot">Estou por aqui. Qual é a próxima missão que precisamos tirar do papel?</div>
       </div>
-      <form class="chat-form" id="chatForm">
+      <form class="chat-form" id="chatForm" onsubmit="return false">
         <input class="input" id="chatInput" maxlength="500" placeholder="Escreva sua mensagem..." required>
-        <button class="btn btn-primary">Enviar</button>
+        <button type="submit" class="btn btn-primary">Enviar</button>
         <button type="button" class="btn btn-ghost hidden" id="chatStopBtn">Parar</button>
       </form>
       <p class="footer-note">IA 100% local quando um modelo está instalado. A memória da conversa fica só neste aparelho e não entra na sincronização.</p>

@@ -28,7 +28,6 @@ export function initWattsonUI(wattson) {
   const panel = $('wattsonAiPanel');
   if (!panel) return;
   let downloadAbort = null;
-  let generating = false;
 
   function confirmAsync(title, text) {
     return new Promise((resolve) => {
@@ -192,51 +191,6 @@ export function initWattsonUI(wattson) {
     }
   }
 
-  // Chat: streaming na bolha, botão parar, modo básico transparente.
-  const form = $('chatForm');
-  form?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (generating) return;
-    const input = $('chatInput');
-    const message = input.value.trim();
-    if (!message) return;
-    input.value = '';
-    state.chat.push({ role: 'user', text: message });
-    state.chat = state.chat.slice(-50);
-    save(); runtime.renderChat();
-
-    generating = true;
-    const stopBtn = $('chatStopBtn');
-    stopBtn?.classList.remove('hidden');
-    let streamed = '';
-    const log = $('chatLog');
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble bot';
-    bubble.textContent = '…';
-    log?.appendChild(bubble);
-    try {
-      const reply = await wattson.chat(message, {
-        onToken: (token) => {
-          streamed += token;
-          bubble.textContent = streamed;
-          if (log) log.scrollTop = log.scrollHeight;
-        },
-      });
-      const suffix = reply.mode === 'regras'
-        ? '\n(modo básico por regras)'
-        : reply.mode === 'interrompido' ? '\n(interrompido)' : '';
-      const finalText = (reply.content || streamed || 'Sem resposta.') + suffix;
-      state.chat.push({ role: 'bot', text: finalText });
-      state.chat = state.chat.slice(-50);
-      save(); runtime.renderChat();
-    } catch (error) {
-      bubble.textContent = `Não consegui responder agora (${error.message}).`;
-    } finally {
-      generating = false;
-      stopBtn?.classList.add('hidden');
-      render();
-    }
-  });
   $('chatStopBtn')?.addEventListener('click', () => wattson.interrupt());
 
   wattson.init().then(render).catch(render);

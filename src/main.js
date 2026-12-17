@@ -14,10 +14,7 @@ import { go, toggleMobileNav, confirm, closeModal, renderAll, renderMissions,
   addSettings } from './core/ui.js';
 import { queueCloudSave, bootAuth, handleLogout, setupAuthUI, showAuthScreen,
   supabaseConfigured, syncStateToCloud, getCurrentUser } from './services/supabase.js';
-import { createWattson } from './ai/index.js';
-import { initWattsonUI } from './ai/interface/ui.js';
-import { createAppHandlers } from './ai/interface/app-handlers.js';
-import { localAnswer } from './modules/chat.js';
+import { localAnswer, registerChatForm } from './modules/chat.js';
 
 runtime.save = save;
 runtime.toast = toast;
@@ -44,15 +41,49 @@ Object.assign(window, {
 });
 
 setupAuthUI();
+/* Chat primeiro, IA depois: o envio é registrado antes de criar o
+   Wattson e delega pra ele quando existe; sem IA (falha de init ou
+   modo básico), responde pelas regras. Enviar nunca recarrega a
+   página nem sai da tela — era o bug "voltou pra tela inicial". */
+let wattson = null;
+let wattsonUI = null;
+registerChatForm(
+  async (message, opts) => (wattson
+    ? wattson.chat(message, opts)
+    : { content: localAnswer(message), mode: 'regras' }),
+  () => wattsonUI?.render(),
+);
 /* Wattson AI: AI_ENABLED=false em produção — nasce em modo básico por
    regras, sem baixar/carregar modelo. Opt-in de teste é explícito no
-   painel. Ferramentas só via Guard + confirmação + função oficial. */
-const wattson = createWattson({
-  getState: () => state,
-  handlers: createAppHandlers(),
-  answerFn: localAnswer,
-});
-initWattsonUI(wattson);
+   painel. Ferramentas só via Guard + confirmação + função oficial.
+   Import dinâmico em segundo plano: se qualquer módulo da IA falhar
+   ao carregar, o app e o chat (modo básico) seguem de pé. */
+(async () => {
+  try {
+    const [{ createWattson: makeWattson }, { initWattsonUI: mountWattsonUI },
+      { createAppHandlers: makeAppHandlers }] = await Promise.all([
+      import('./ai/index.js'),
+      import('./ai/interface/ui.js'),
+      import('./ai/interface/app-handlers.js'),
+    ]);
+    wattson = makeWattson({
+      getState: () => state,
+      handlers: makeAppHandlers(),
+      answerFn: localAnswer,
+    });
+    wattsonUI = mountWattsonUI(wattson);
+    if (window.RITMO) window.RITMO.wattson = wattson;
+  } catch (e) {
+    console.error('RITMO: Wattson AI não inicializou; chat segue no modo básico:', e);
+    wattson = null;
+    const panel = document.getElementById('wattsonAiPanel');
+    if (panel) {
+      panel.innerHTML = '<div class="card-head"><h3>Wattson AI</h3><span class="chip">MODO BÁSICO</span></div>'
+        + '<p class="small muted">A IA de modelo não inicializou neste aparelho; '
+        + 'o Wattson responde pelo modo básico por regras.</p>';
+    }
+  }
+})();
 
 /* =========================================================
    INICIALIZAÇÃO
@@ -62,7 +93,12 @@ try{
   syncDay();
   addSettings();
   renderAll();
-  go("home");
+  /* Restaura a tela da aba após reload; abertura nova começa na home.
+     go() valida o nome — valor estranho cai fora e fica na home. */
+  let lastPage = null;
+  try{ lastPage = sessionStorage.getItem("ritmo-last-page"); }catch(e){}
+  go(lastPage || "home");
+  if(!document.querySelector(".view.active")) go("home");
 }catch(e){
   console.error("RITMO: erro na inicialização do app:", e);
 }

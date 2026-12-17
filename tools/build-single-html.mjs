@@ -25,6 +25,7 @@ const ENTRY = join(ROOT, 'src/main.js');
 const OUT = process.argv[2] ? resolve(process.argv[2]) : join(ROOT, 'dist/ritmo-single.html');
 
 const IMPORT_RE = /^\s*import\s+(?:([\s\S]*?)\s+from\s+)?['"]([^'"]+)['"];?\s*$/gm;
+const DYNAMIC_IMPORT_RE = /\bimport\(\s*['"](\.[^'"]+)['"]\s*\)/g;
 
 function parseModule(path) {
   const source = readFileSync(path, 'utf8');
@@ -36,6 +37,12 @@ function parseModule(path) {
     const target = resolve(dirname(path), spec);
     const ns = clause.match(/^\*\s+as\s+([A-Za-z_$][\w$]*)$/);
     imports.push({ target, namespace: ns?.[1] ?? null, raw: match[0] });
+  }
+  // Imports dinâmicos locais (ex.: IA carregada em segundo plano no
+  // main.js) também entram no arquivo único — sem isso o single
+  // perderia a IA. Externos (WebLLM via CDN) ficam como estão.
+  for (const match of source.matchAll(DYNAMIC_IMPORT_RE)) {
+    imports.push({ target: resolve(dirname(path), match[1]), namespace: null, raw: match[0] });
   }
   const exportNames = [];
   for (const m of source.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|class)\s+([A-Za-z_$][\w$]*)/gm)) {
@@ -77,6 +84,12 @@ function transform(mod) {
       return `const ${ns[1]} = { ${[...new Set(names)].join(', ')} };`;
     }
     return '';
+  });
+  // import('./local.js') -> Promise com os exports já no escopo único.
+  code = code.replace(DYNAMIC_IMPORT_RE, (_raw, spec) => {
+    const target = resolve(dirname(mod.path), spec);
+    const names = modules.get(target)?.exportNames ?? [];
+    return `Promise.resolve({ ${[...new Set(names)].join(', ')} })`;
   });
   // export { a, b as c } -> const c = b; (a já está no escopo)
   code = code.replace(/^export\s*\{([^}]+)\}\s*;?\s*$/gm, (_raw, inner) => inner
