@@ -46,7 +46,7 @@ function initialState(){
     reviews:[],
     history:[],
     chat:[],
-    achievements:[],
+    achievements:[],\n    attributeRace:{attributes:[],wins:[]},
     boss:{
       week:weekStart(),
       target:5,
@@ -77,7 +77,7 @@ function loadState(){
       reviews:Array.isArray(saved.reviews)?saved.reviews:[],
       history:Array.isArray(saved.history)?saved.history:[],
       chat:Array.isArray(saved.chat)?saved.chat:[],
-      achievements:Array.isArray(saved.achievements)?saved.achievements:[]
+      achievements:Array.isArray(saved.achievements)?saved.achievements:[],\n      attributeRace:saved.attributeRace && typeof saved.attributeRace==="object" ? saved.attributeRace : {attributes:[],wins:[]}
     };
   }catch(error){
     console.error("Falha ao carregar dados:",error);
