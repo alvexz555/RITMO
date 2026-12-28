@@ -15,6 +15,7 @@ import { go, toggleMobileNav, confirm, closeModal, renderAll, renderMissions,
 import { queueCloudSave, bootAuth, handleLogout, setupAuthUI, showAuthScreen,
   supabaseConfigured, syncStateToCloud, getCurrentUser } from './services/supabase.js';
 import { localAnswer, registerChatForm } from './modules/chat.js';
+import { renderAttributeRace } from './modules/attribute-race.js';
 
 /* Marcador de versão: o HTML (network-first, sempre fresco) confere
    isto pra detectar JS velho servido do cache do SW anterior. */
@@ -35,6 +36,7 @@ runtime.renderChat = renderChat;
 runtime.renderFitLibrary = renderFitLibrary;
 runtime.syncDay = syncDay;
 runtime.checkAchievements = checkAchievements;
+runtime.renderAttributeRace = renderAttributeRace;
 
 // Handlers referenciados por onclick inline no HTML/JS renderizado:
 Object.assign(window, {
