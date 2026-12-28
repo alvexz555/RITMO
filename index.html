@@ -58,6 +58,7 @@
   <nav class="nav" id="sideNav">
     <button class="active" data-page="home"><span class="ico">⌂</span> Hoje</button>
     <button data-page="missions"><span class="ico">◈</span> Missões</button>
+<button data-page="attributes"><span class="ico">🏆</span> Atributos</button>
     <button data-page="workout"><span class="ico">⚡</span> GG FIT</button>
     <button data-page="agenda"><span class="ico">▦</span> Agenda</button>
     <button data-page="progress"><span class="ico">↗</span> Progressão</button>
@@ -93,6 +94,7 @@
     <div class="sheet-grid">
       <button data-page="home"><span>⌂</span> Hoje</button>
       <button data-page="missions"><span>◈</span> Missões</button>
+      <button data-page="attributes"><span>🏆</span> Atributos</button>
       <button data-page="workout"><span>⚡</span> GG FIT</button>
       <button data-page="agenda"><span>▦</span> Agenda</button>
       <button data-page="progress"><span>↗</span> Progressão</button>
@@ -205,6 +207,9 @@
               </select>
             </label>
           </div>
+          <label>Atributo que esta missão desenvolve
+            <select id="missionAttribute"><option value="">Nenhum</option></select>
+          </label>
           <label>Recompensa em XP
             <input class="input" id="missionXP" type="number" min="1" max="500" value="20">
           </label>
@@ -233,6 +238,38 @@
         </select>
       </div>
       <div id="missionList"></div>
+    </div>
+  </section>
+
+  <!-- CORRIDA DOS ATRIBUTOS -->
+  <section class="view" id="page-attributes">
+    <div class="page-heading">
+      <span class="eyebrow">EVOLUÇÃO PESSOAL</span>
+      <h2>Corrida dos atributos</h2>
+      <p>Crie seus próprios atributos. Cada missão vinculada soma 1 ponto. O primeiro a chegar a 10 vence e só ele volta a zero.</p>
+    </div>
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-head"><h3>Novo atributo</h3><span class="chip">PERSONALIZÁVEL</span></div>
+        <form class="form" id="attributeForm">
+          <label>Nome do atributo<input class="input" id="attributeName" maxlength="32" placeholder="Ex.: Leitura, foco, cardio..." required></label>
+          <button class="btn btn-primary" type="submit">Criar atributo</button>
+        </form>
+        <p class="small muted">Todo atributo novo começa em 0. Nenhuma pontuação da ficha de referência é importada.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>Regras da corrida</h3><span class="chip">META 10</span></div>
+        <p class="small muted">Vincule um atributo ao criar uma missão. Ao concluí-la, ele recebe 1 ponto. Ao atingir 10, registra a vitória, recebe o prêmio definido por você fora do app e reinicia apenas aquele atributo.</p>
+        <div class="small muted">🥲 ✍🏻 👑 🥱 🧟 · checkpoints semanais</div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:15px">
+      <div class="card-head"><h3>Seus atributos</h3><span class="chip">PROGRESSO</span></div>
+      <div id="attributeRaceList"></div>
+    </div>
+    <div class="card" style="margin-top:15px">
+      <div class="card-head"><h3>Vitórias recentes</h3><span class="chip">HALL DA FAMA</span></div>
+      <div id="attributeRaceWins"></div>
     </div>
   </section>
 
