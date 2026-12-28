@@ -10,6 +10,7 @@ import { isDone } from '../modules/missoes.js';
 import { fitLibrary, renderFitLibrary, workoutsThisWeek, workoutNames } from '../modules/ggfit.js';
 import { walletBalance } from '../modules/financas.js';
 import { dailyMissions, achievementList, checkAchievements } from '../modules/revisao.js';
+import { renderAttributeRace } from '../modules/attribute-race.js';
 
 /* =========================================================
    NAVEGAÇÃO
@@ -25,7 +26,7 @@ const pageNames={
   shop:"Loja",
   character:"Personagem",
   companion:"Wattson",
-  review:"Revisão diária"
+  review:"Revisão diária",\n  attributes:"Atributos"
 };
 
 function go(page){
