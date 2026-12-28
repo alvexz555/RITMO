@@ -71,6 +71,7 @@ function createMission({title,type="daily",difficulty="medium",xp=20,attributeId
   const mission={
     id:uid(),title,type,difficulty,
     xp:clamp(Number(xp)||10,1,500),
+    attributeId:String(attributeId||""),
     icon,doneDates:[]
   };
   state.missions.push(mission);
@@ -84,7 +85,8 @@ $("missionForm").addEventListener("submit",e=>{
     title:$("missionTitle").value,
     type:$("missionType").value,
     difficulty:$("missionDifficulty").value,
-    xp:$("missionXP").value
+    xp:$("missionXP").value,
+    attributeId:$("missionAttribute").value
   });
   if(!mission)return;
   e.target.reset();$("missionXP").value=20;
