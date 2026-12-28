@@ -50,38 +50,40 @@ function renderAttributeRace(){
     : '<div class="empty">A primeira conquista ainda está em aberto.</div>';
 }
 
-function addAttribute(name){
+function addAttribute(name, prize){
   name=String(name||'').trim().slice(0,32);
   if(!name){ toast('Digite um nome para o atributo.'); return; }
   const race=ensureRace();
   if(race.attributes.some(a=>a.name.toLocaleLowerCase('pt-BR')===name.toLocaleLowerCase('pt-BR'))){
     toast('Esse atributo já existe.'); return;
   }
-  race.attributes.push({id:uid(),name,score:0});
+  race.attributes.push({id:uid(),name,prize:String(prize||'').trim().slice(0,60),score:0});
   save(); renderAttributeRace(); toast('Atributo criado com 0 pontos.');
 }
 
 function awardAttributePoint(attributeId, missionTitle){
-  if(!attributeId) return;
+  if(!attributeId) return false;
   const race=ensureRace();
   const attribute=race.attributes.find(a=>a.id===attributeId);
-  if(!attribute) return;
+  if(!attribute) return false;
   attribute.score=Math.max(0,Number(attribute.score)||0)+1;
   if(attribute.score>=TARGET){
-    race.wins.unshift({id:uid(),name:attribute.name,date:new Date().toISOString(),mission:missionTitle});
+    race.wins.unshift({id:uid(),name:attribute.name,prize:attribute.prize||'Prêmio pessoal',date:new Date().toISOString(),mission:missionTitle});
     attribute.score=0;
     state.history.unshift({id:uid(),date:new Date().toISOString().slice(0,10),type:'attribute',text:'Corrida vencida: '+attribute.name,value:TARGET});
-    toast('🏆 ' + attribute.name + ' chegou a 10! Prêmio conquistado e atributo reiniciado.');
+    toast('🏆 ' + attribute.name + ' venceu! ' + (attribute.prize||'Prêmio pessoal') + ' · atributo reiniciado.');
   }
   save();
   renderAttributeRace();
+  return true;
 }
 
 $('attributeForm')?.addEventListener('submit', e=>{
   e.preventDefault();
   const input=$('attributeName');
-  addAttribute(input.value);
+  addAttribute(input.value, $('attributePrize')?.value);
   input.value='';
+  if($('attributePrize')) $('attributePrize').value='';
 });
 
 export { ensureRace, renderAttributeRace, addAttribute, awardAttributePoint };
