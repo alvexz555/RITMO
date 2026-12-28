@@ -310,6 +310,7 @@ function renderAll(){
   renderProgress();
   renderChat();
   renderReview();
+  renderAttributeRace();
   $("disciplineToggle").checked=state.disciplined;
 }
 
