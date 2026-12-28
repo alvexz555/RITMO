@@ -3,6 +3,7 @@ import { DAY, $, uid, clamp } from '../utils/index.js';
 import { state, runtime } from '../core/context.js';
 import { save, toast } from '../storage/state.js';
 import { addXP, addCoins } from '../core/progressao.js';
+import { awardAttributePoint } from './attribute-race.js';
 
 /* =========================================================
    MISSÕES
@@ -23,6 +24,7 @@ function completeMission(id){
 
   mission.doneDates=mission.doneDates||[];
   mission.doneDates.push(DAY());
+  awardAttributePoint(mission.attributeId, mission.title);
 
   const multiplier={
     easy:1,
@@ -62,7 +64,7 @@ function deleteMission(id){
 
 /* Função oficial de criação (M3): usada pelo formulário e, depois, pela IA.
    Mesma regra que estava inline no handler. */
-function createMission({title,type="daily",difficulty="medium",xp=20}={}){
+function createMission({title,type="daily",difficulty="medium",xp=20,attributeId=""}={}){
   title=String(title||"").trim();
   if(!title)return null;
   const icon={easy:"🌱",medium:"⚡",hard:"🔥"}[difficulty]||"⚡";
