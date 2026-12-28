@@ -24,7 +24,7 @@ function completeMission(id){
 
   mission.doneDates=mission.doneDates||[];
   mission.doneDates.push(DAY());
-  awardAttributePoint(mission.attributeId, mission.title);
+  const attributeWon=awardAttributePoint(mission.attributeId, mission.title);
 
   const multiplier={
     easy:1,
@@ -43,7 +43,7 @@ function completeMission(id){
 
   save();
   runtime.renderAll();
-  toast(`Missão concluída! +${reward} XP`);
+  toast(attributeWon ? `🏆 Missão concluída! +${reward} XP · atributo venceu!` : `Missão concluída! +${reward} XP`);
 }
 
 function undoMission(id){
